@@ -52,8 +52,8 @@ export class Track {
     this.hasElevation = hasElev;
     const loopLen = rawS[rawS.length - 1] + pts[pts.length - 1].distanceTo(pts[0]);
     // Vertical profile: rail level = ground elevation (GSI 5 m DEM, from scripts/add-elevation.mjs) + structure offset:
-    // viaduct/bridge +7 m, embankment +4 m, tunnel -9 m, at grade +0.6 m (ballast + rail). Without DEM data the ground is flat at 0.
-    const offsetY = (k: StructureKind) => k === 'bridge' ? 7 : k === 'embankment' ? 4 : k === 'tunnel' ? -9 : 0.6;
+    // viaduct/bridge +6.5 m, embankment +3.5 m, tunnel -6 m (cut-and-cover), at grade +0.6 m (ballast + rail). Without DEM data the ground is flat at 0.
+    const offsetY = (k: StructureKind) => k === 'bridge' ? 6.5 : k === 'embankment' ? 3.5 : k === 'tunnel' ? -6 : 0.6; // tunnel -6 keeps grades under the line's real 34‰ ceiling
     const gRaw = hasElev ? rawG : rawG.map(() => 0);
     const yRaw = rawStruct.map((k, i) => gRaw[i] + offsetY(k));
     // Arc-length moving average over ±150 m -> realistic vertical ramps at structure transitions (no step changes).

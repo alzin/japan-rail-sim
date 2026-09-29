@@ -41,7 +41,7 @@ function classify(w) {
   if (tg.railway) {
     if (!RAIL_KINDS.has(tg.railway)) return null;
     const name = tg.name || '';
-    if (name === '山手線' || /^山手線\b/.test(name) || /^山手線[（(]/.test(name)) return null; // the Yamanote itself
+    if (/山手線/.test(name) && !/山手貨物線/.test(name)) return null; // the Yamanote itself (incl. "山手線;新宿大ガード" bridge segments); keep 山手貨物線 (Saikyo / Shonan-Shinjuku freight tracks)
     const service = tg.service || '';
     let kind = tg.railway;
     if (kind === 'rail' && /^(siding|yard|spur|crossover)$/.test(service)) kind = 'siding';
@@ -104,7 +104,7 @@ way["leisure"~"^(park|garden|pitch)$"](${bbox});
       }
       console.log(`piece ${k + 1}/${pieces} (${new URL(url).host}) +rails ${added.rails} +roads ${added.roads} +water ${added.water} +green ${added.green} | totals rails ${out.rails.length} roads ${out.roads.length} water ${out.water.length} green ${out.green.length}`);
       ok = true;
-      prog.done.push(k); prog.ids = [...seen];
+      prog.done.push(k); prog.skipped = prog.skipped.filter(x => x !== k); prog.ids = [...seen];
       fs.writeFileSync(OUT, JSON.stringify(out)); fs.writeFileSync(progressFile, JSON.stringify(prog));
     } catch (e) { console.log(`piece ${k + 1}: attempt ${attempt + 1} error ${e.message}`); await sleep(8000); }
   }
