@@ -1,200 +1,131 @@
 import * as THREE from 'three';
 import { Sky } from 'three/examples/jsm/objects/Sky.js';
+import { HDRLoader } from 'three/examples/jsm/loaders/HDRLoader.js';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { SMAAPass } from 'three/examples/jsm/postprocessing/SMAAPass.js';
+import type { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js';
 import type { Track } from '../core/track';
 import type { LocalProjection } from '../core/geo';
+import { TextureLibrary } from './world/textures';
+import { GroundProfile, LoopPair } from './world/ground';
+import { buildPermanentWay, buildStructures, classifyRuns, GAUGE, trackworkMaterials, type TrackworkMaterials } from './world/trackwork';
+import { buildTerrain } from './world/terrain';
+import { buildCatenary } from './world/catenary';
+import { buildStations, stationMaterials } from './world/stations';
+import { buildBuildings, facadeMaterials, type BuildingFootprint, type FacadeMaterials } from './world/buildings';
+import { buildCorridor, type CorridorData } from './world/corridor';
 
-export interface BuildingFootprint { h: number; p: [number, number][] }
+export type { BuildingFootprint } from './world/buildings';
+export type { CorridorData } from './world/corridor';
 
-/** Builds a ribbon mesh following the track with the given cross-section (x = lateral, y = vertical). */
-function ribbon(track: Track, section: [number, number][], from: number, to: number, step: number, color: number, closed = false, yOff = 0): THREE.Mesh {
-  const count = Math.ceil((to - from) / step) + 1; const m = section.length;
-  const pos = new Float32Array(count * m * 3); const nrm = new Float32Array(count * m * 3);
-  const idx: number[] = [];
-  const smp = track.sample(from);
-  for (let i = 0; i < count; i++) {
-    track.sample(from + i * step, smp);
-    for (let k = 0; k < m; k++) {
-      const [lx, ly] = section[k]; const o = (i * m + k) * 3;
-      pos[o] = smp.pos.x + smp.left.x * lx; pos[o + 1] = smp.pos.y + ly + yOff; pos[o + 2] = smp.pos.z + smp.left.z * lx;
-      nrm[o] = 0; nrm[o + 1] = 1; nrm[o + 2] = 0;
-    }
-    if (i > 0) for (let k = 0; k < m - (closed ? 0 : 1); k++) {
-      const a = (i - 1) * m + k, b = (i - 1) * m + (k + 1) % m, c = i * m + k, d = i * m + (k + 1) % m;
-      idx.push(a, c, b, b, c, d);
-    }
-  }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.BufferAttribute(nrm, 3)); g.setIndex(idx);
-  g.computeVertexNormals();
-  // make horizontal surfaces face up regardless of the curve's turning direction
-  const nAttr = g.attributes.normal as THREE.BufferAttribute; let sumY = 0; for (let i = 0; i < nAttr.count; i++) sumY += nAttr.getY(i);
-  if (sumY < 0) { const arr = g.index!.array; for (let i = 0; i < arr.length; i += 3) { const t = arr[i + 1]; arr[i + 1] = arr[i + 2]; arr[i + 2] = t; } g.index!.needsUpdate = true; g.computeVertexNormals(); }
-  const mesh = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color, roughness: 0.85, metalness: 0.1, side: THREE.DoubleSide }));
-  mesh.frustumCulled = true; return mesh;
-}
+const SHADOW_HALF = 150; // metres of shadow coverage around the camera
 
+/**
+ * The 3D world: real Yamanote geometry rendered as JR East infrastructure — textured permanent way on both loops,
+ * viaducts / embankments / cuttings / tunnels from structure tags and inferred ground, compound catenary on portal
+ * gantries, detailed island platforms with platform doors, procedural building facades, surrounding corridor data,
+ * physically based lighting with an HDRI environment, and a bloom + SMAA post chain.
+ */
 export class World {
   scene = new THREE.Scene();
-  sun: THREE.DirectionalLight; sky: Sky;
+  sun: THREE.DirectionalLight; sky: Sky; hemi: THREE.HemisphereLight;
   trackGroup = new THREE.Group(); sceneryGroup = new THREE.Group(); platformsGroup = new THREE.Group();
-  gauge = 1.067;
+  /** Groups of the extra layers so callers can toggle them. */
+  buildingsGroup = new THREE.Group(); corridorGroup = new THREE.Group();
+  gauge = GAUGE;
+  /** Inferred / DEM ground along the outer loop (also used for buildings and corridor heights). */
+  readonly ground: GroundProfile;
+
+  private tex = new TextureLibrary();
+  private pairOI: LoopPair; private pairIO: LoopPair;
+  private trackMats: TrackworkMaterials; private facade: FacadeMaterials;
+  private wireMaterial: LineMaterial;
+  private sunDir = new THREE.Vector3(-0.5, 0.7, -0.4).normalize();
+  private renderer?: THREE.WebGLRenderer; private hdr?: THREE.DataTexture; private envTexture?: THREE.Texture;
+  private lod: { obj: THREE.Object3D; center: THREE.Vector3; dist2: number }[] = [];
+  private lastRes = new THREE.Vector2();
 
   constructor(public outer: Track, public inner: Track, public proj: LocalProjection) {
+    // lighting
     this.scene.fog = new THREE.Fog(0xcfd8e3, 600, 3200);
-    this.scene.add(new THREE.HemisphereLight(0xdfe8ff, 0x6b6b5a, 0.9));
-    this.sun = new THREE.DirectionalLight(0xfff2dc, 2.2); this.sun.position.set(-800, 1200, -600); this.scene.add(this.sun);
-    this.sky = new Sky(); this.sky.scale.setScalar(5500);
+    this.hemi = new THREE.HemisphereLight(0xdfe8ff, 0x6b6b5a, 0.7); this.scene.add(this.hemi);
+    this.sun = new THREE.DirectionalLight(0xfff2dc, 2.2); this.sun.position.copy(this.sunDir).multiplyScalar(600);
+    this.sun.castShadow = true; this.sun.shadow.mapSize.set(2048, 2048);
+    const sc = this.sun.shadow.camera; sc.left = -SHADOW_HALF; sc.right = SHADOW_HALF; sc.top = SHADOW_HALF; sc.bottom = -SHADOW_HALF; sc.near = 1; sc.far = 1500; sc.updateProjectionMatrix();
+    this.sun.shadow.bias = -0.0004; this.sun.shadow.normalBias = 0.06;
+    this.scene.add(this.sun, this.sun.target);
+    this.sky = new Sky(); this.sky.scale.setScalar(10000);
     const u = this.sky.material.uniforms; u.turbidity.value = 6; u.rayleigh.value = 1.6; u.mieCoefficient.value = 0.006; u.mieDirectionalG.value = 0.8;
-    u.sunPosition.value.copy(this.sun.position).normalize(); this.scene.add(this.sky);
-    // ground
-    const ground = new THREE.Mesh(new THREE.PlaneGeometry(40000, 40000), new THREE.MeshStandardMaterial({ color: 0x8d8b82, roughness: 1 }));
-    ground.rotation.x = -Math.PI / 2; ground.position.y = -0.6; this.scene.add(ground);
-    this.scene.add(this.trackGroup, this.sceneryGroup, this.platformsGroup);
-    this.buildTrack(outer); this.buildTrack(inner);
-    this.buildCatenary(outer, 1); this.buildCatenary(inner, -1);
-    this.buildPlatforms();
-    this.buildViaducts(outer); this.buildViaducts(inner);
+    u.sunPosition.value.copy(this.sunDir); this.scene.add(this.sky);
+    // the sky box is finite (±5 km): keep the viewer at its centre whatever camera renders it
+    this.sky.onBeforeRender = (_r, _s, camera) => { this.sky.position.setFromMatrixPosition(camera.matrixWorld); this.sky.updateMatrixWorld(); };
+    new HDRLoader().load('/textures/sky.hdr', t => { this.hdr = t; this.applyEnvironment(); }, undefined, () => console.warn('sky.hdr not found — run node scripts/fetch-textures.mjs'));
+
+    this.scene.add(this.trackGroup, this.sceneryGroup, this.platformsGroup, this.buildingsGroup, this.corridorGroup);
+
+    // geometry relations between the loops and the ground
+    this.pairOI = new LoopPair(outer, inner); this.pairIO = new LoopPair(inner, outer);
+    this.ground = new GroundProfile(outer); const groundInner = new GroundProfile(inner);
+    const runsOuter = classifyRuns(outer, this.ground), runsInner = classifyRuns(inner, groundInner);
+
+    this.trackMats = trackworkMaterials(this.tex);
+    buildPermanentWay(outer, this.pairOI, this.trackMats, this.trackGroup);
+    buildPermanentWay(inner, this.pairIO, this.trackMats, this.trackGroup);
+    buildStructures(outer, this.pairOI, this.ground, runsOuter, this.trackMats, this.sceneryGroup, true);
+    buildStructures(inner, this.pairIO, groundInner, runsInner, this.trackMats, this.sceneryGroup, false);
+    buildTerrain(outer, this.pairOI, this.ground, runsOuter, this.tex, this.sceneryGroup);
+    this.wireMaterial = buildCatenary(outer, inner, this.pairOI, this.pairIO, this.sceneryGroup).wireMaterial;
+    buildStations(outer, inner, this.pairOI, stationMaterials(this.tex), this.platformsGroup);
+    this.facade = facadeMaterials(this.tex);
+    this.collectLod();
+    this.setTimeOfDay(10);
   }
 
-  private buildTrack(track: Track) {
-    const L = track.length; const step = 3;
-    // ballast bed: 4.4 m top width, 0.35 m high, trapezoid — 60 kg rail on PC sleepers (JR narrow gauge standard)
-    this.trackGroup.add(ribbon(track, [[-2.6, -0.45], [-2.0, 0], [2.0, 0], [2.6, -0.45]], 0, L, step, 0x6f6a62));
-    // rails: head 65 mm wide, 174 mm tall (JIS 60 kg)
-    const half = this.gauge / 2 + 0.0325;
-    for (const side of [-1, 1]) {
-      const c = side * half;
-      this.trackGroup.add(ribbon(track, [[c - 0.0325, 0.0], [c - 0.0325, 0.174], [c + 0.0325, 0.174], [c + 0.0325, 0.0]], 0, L, step, 0x5a5652));
-    }
-    // sleepers: instanced, every 0.6 m -> 2.4 m in far LOD would need chunks; use 0.6 m (≈57k instances) for now
-    const sleeperGeom = new THREE.BoxGeometry(2.4, 0.16, 0.24);
-    const sleeperMat = new THREE.MeshStandardMaterial({ color: 0x9a9791, roughness: 0.95 });
-    const n = Math.floor(L / 0.6);
-    const inst = new THREE.InstancedMesh(sleeperGeom, sleeperMat, n);
-    const smp = track.sample(0); const m = new THREE.Matrix4(); const q = new THREE.Quaternion(); const up = new THREE.Vector3(0, 1, 0);
-    for (let i = 0; i < n; i++) {
-      track.sample(i * 0.6, smp);
-      q.setFromUnitVectors(new THREE.Vector3(1, 0, 0), smp.left);
-      m.compose(new THREE.Vector3(smp.pos.x, smp.pos.y + 0.0, smp.pos.z), q, new THREE.Vector3(1, 1, 1));
-      inst.setMatrixAt(i, m);
-    }
-    inst.instanceMatrix.needsUpdate = true; inst.frustumCulled = false;
-    this.trackGroup.add(inst);
-    void up;
+  /** Extrude real building footprints ([lon, lat] rings with height) into textured blocks. Returns the count built. */
+  addBuildings(list: BuildingFootprint[]): number {
+    const n = buildBuildings(list, this.proj, this.ground, this.facade, this.buildingsGroup);
+    this.collectLod(); return n;
   }
 
-  private buildViaducts(track: Track) {
-    // Elevated sections: concrete deck slab under the ballast and piers every 20 m where y > 2 m
-    const L = track.length; const smp = track.sample(0);
-    const pierGeom = new THREE.BoxGeometry(1.6, 1, 1.6); const pierMat = new THREE.MeshStandardMaterial({ color: 0xb9b6ae, roughness: 0.9 });
-    const piers: THREE.Matrix4[] = [];
-    for (let s = 0; s < L; s += 20) { track.sample(s, smp); if (smp.pos.y > 2.0) { const h = smp.pos.y + 0.5; const m = new THREE.Matrix4(); m.compose(new THREE.Vector3(smp.pos.x, smp.pos.y - 0.6 - h / 2, smp.pos.z), new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(1, 0, 0), smp.left), new THREE.Vector3(1, h, 1)); piers.push(m); } }
-    const inst = new THREE.InstancedMesh(pierGeom, pierMat, piers.length); piers.forEach((m, i) => inst.setMatrixAt(i, m)); inst.instanceMatrix.needsUpdate = true; inst.frustumCulled = false;
-    this.sceneryGroup.add(inst);
-    // deck + parapet walls along the whole line (represents viaduct deck / retaining walls / fence)
-    this.sceneryGroup.add(ribbon(track, [[-3.4, -1.2], [-3.4, -0.5], [3.4, -0.5], [3.4, -1.2]], 0, L, 6, 0xa8a49b));
+  /** Surrounding railways, roads, water and parks from public/data/corridor.json. */
+  addCorridor(data: CorridorData) {
+    buildCorridor(data, this.proj, this.ground, this.tex, this.trackMats, this.corridorGroup);
+    this.collectLod();
   }
 
-  private buildCatenary(track: Track, side: number) {
-    // JR East simple catenary: poles every ~50 m, 5.1 m contact wire height, messenger 6.2 m
-    const L = track.length; const smp = track.sample(0);
-    const poleGeom = new THREE.CylinderGeometry(0.15, 0.2, 8, 8); const mat = new THREE.MeshStandardMaterial({ color: 0x5b6066, roughness: 0.7, metalness: 0.4 });
-    const n = Math.floor(L / 50); const poles = new THREE.InstancedMesh(poleGeom, mat, n); const arms = new THREE.InstancedMesh(new THREE.BoxGeometry(3.6, 0.1, 0.1), mat, n);
-    const m = new THREE.Matrix4(); const q = new THREE.Quaternion(); const x = new THREE.Vector3(1, 0, 0);
-    const wirePts: number[] = [];
-    for (let i = 0; i < n; i++) {
-      track.sample(i * 50, smp); q.setFromUnitVectors(x, smp.left);
-      const px = smp.pos.x + smp.left.x * 3.2 * side, pz = smp.pos.z + smp.left.z * 3.2 * side;
-      m.compose(new THREE.Vector3(px, smp.pos.y + 4, pz), q, new THREE.Vector3(1, 1, 1)); poles.setMatrixAt(i, m);
-      m.compose(new THREE.Vector3(smp.pos.x + smp.left.x * 1.6 * side, smp.pos.y + 6.2, smp.pos.z + smp.left.z * 1.6 * side), q, new THREE.Vector3(1, 1, 1)); arms.setMatrixAt(i, m);
-    }
-    for (let s = 0; s <= L; s += 10) { track.sample(s, smp); wirePts.push(smp.pos.x, smp.pos.y + 5.1, smp.pos.z); }
-    poles.instanceMatrix.needsUpdate = true; arms.instanceMatrix.needsUpdate = true; poles.frustumCulled = false; arms.frustumCulled = false;
-    const wg = new THREE.BufferGeometry(); wg.setAttribute('position', new THREE.Float32BufferAttribute(wirePts, 3));
-    const wire = new THREE.Line(wg, new THREE.LineBasicMaterial({ color: 0x3a3a3a })); wire.frustumCulled = false;
-    this.sceneryGroup.add(poles, arms, wire);
+  /** Wires renderer-dependent setup (shadow map type, HDRI environment). Called by createComposer; usable on its own. */
+  attachRenderer(renderer: THREE.WebGLRenderer) {
+    this.renderer = renderer;
+    renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.tex.maxAnisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+    this.applyEnvironment();
   }
 
-  private makeSignTexture(st: { name: string; nameEn: string; nameHira: string; code: string }): THREE.CanvasTexture {
-    const c = document.createElement('canvas'); c.width = 1024; c.height = 256; const g = c.getContext('2d')!;
-    g.fillStyle = '#ffffff'; g.fillRect(0, 0, 1024, 256); g.fillStyle = '#B1CB39'; g.fillRect(0, 210, 1024, 46);
-    g.fillStyle = '#111'; g.font = 'bold 120px "Noto Sans JP", "Yu Gothic", sans-serif'; g.textAlign = 'center'; g.fillText(st.name, 512, 130);
-    g.font = '44px "Noto Sans JP", sans-serif'; g.fillText(st.nameHira ?? '', 512, 185);
-    g.font = 'bold 40px sans-serif'; g.fillStyle = '#222'; g.textAlign = 'left'; g.fillText(st.nameEn, 30, 60);
-    g.fillStyle = '#B1CB39'; g.beginPath(); g.roundRect(860, 20, 140, 70, 10); g.fill(); g.fillStyle = '#fff'; g.font = 'bold 44px sans-serif'; g.textAlign = 'center'; g.fillText(st.code ?? '', 930, 72);
-    const t = new THREE.CanvasTexture(c); t.anisotropy = 4; return t;
+  /**
+   * RenderPass -> OutputPass (tone mapping, sRGB) -> UnrealBloom (strength 0.25, threshold 0.9 on the tone-mapped image,
+   * so only the sun, lamps and highlights glow) -> SMAA. Resizes itself with the window.
+   */
+  createComposer(renderer: THREE.WebGLRenderer, camera: THREE.Camera): EffectComposer {
+    this.attachRenderer(renderer);
+    const composer = new EffectComposer(renderer);
+    composer.addPass(new RenderPass(this.scene, camera));
+    composer.addPass(new OutputPass());
+    composer.addPass(new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.25, 0.4, 0.9));
+    composer.addPass(new SMAAPass());
+    addEventListener('resize', () => composer.setSize(innerWidth, innerHeight));
+    return composer;
   }
 
-  private buildPlatforms() {
-    // Island platform between the loops at every station: 225 m long (11 cars + margin), 1.1 m above rail head, roof at 4.5 m.
-    const platMat = new THREE.MeshStandardMaterial({ color: 0xcfcbc2, roughness: 0.95, side: THREE.DoubleSide });
-    const roofMat = new THREE.MeshStandardMaterial({ color: 0x8e9299, roughness: 0.6, metalness: 0.3, side: THREE.DoubleSide });
-    const doorMat = new THREE.MeshStandardMaterial({ color: 0xe8ebee, roughness: 0.4, metalness: 0.2, transparent: true, opacity: 0.85 });
-    const smp = this.outer.sample(0);
-    this.outer.stations.forEach((st, i) => {
-      // platform lies to the right of outer-loop travel (towards the inner loop); width = gap between loops, clamped
-      const inS = this.inner.stations.find(x => x.code === st.code)?.s ?? 0;
-      const pIn = this.inner.sample(inS).pos; this.outer.sample(st.s, smp);
-      const gap = Math.max(4.5, Math.min(12, new THREE.Vector3().subVectors(pIn, smp.pos).length() - 3.4));
-      const width = gap; const offset = -(1.7 + width / 2); // negative left = right side
-      const grp = new THREE.Group();
-      const len = 225; const segs = 30;
-      const deck = ribbon(this.outer, [[offset - width / 2, 0.9], [offset - width / 2, 1.1], [offset + width / 2, 1.1], [offset + width / 2, 0.9]], st.s - len / 2, st.s + len / 2, len / segs, 0xcfcbc2, false);
-      deck.material = platMat; grp.add(deck);
-      const roof = ribbon(this.outer, [[offset - width / 2 - 0.5, 4.6], [offset + width / 2 + 0.5, 4.6]], st.s - len / 2, st.s + len / 2, len / segs, 0x8e9299); roof.material = roofMat; grp.add(roof);
-      // platform doors (Yamanote has full platform-door coverage): low glass fence 1.3 m at platform edge on the outer side
-      const fence = ribbon(this.outer, [[offset + width / 2 - 0.05, 1.1], [offset + width / 2 - 0.05, 2.4]], st.s - len / 2, st.s + len / 2, len / segs, 0xffffff); fence.material = doorMat; grp.add(fence);
-      // pillars every 15 m
-      const pil = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.18, 0.18, 3.5, 8), roofMat, Math.floor(len / 15));
-      const m = new THREE.Matrix4();
-      for (let k = 0; k < pil.count; k++) { this.outer.sample(st.s - len / 2 + 7.5 + k * 15, smp); m.setPosition(smp.pos.x + smp.left.x * offset, smp.pos.y + 2.85, smp.pos.z + smp.left.z * offset); pil.setMatrixAt(k, m); }
-      pil.instanceMatrix.needsUpdate = true; grp.add(pil);
-      // hanging station signs every 45 m (double-sided)
-      const tex = this.makeSignTexture(st); const signMat = new THREE.MeshBasicMaterial({ map: tex, side: THREE.DoubleSide });
-      for (let k = -2; k <= 2; k++) {
-        this.outer.sample(st.s + k * 45, smp);
-        const sign = new THREE.Mesh(new THREE.PlaneGeometry(3.2, 0.8), signMat);
-        sign.position.set(smp.pos.x + smp.left.x * offset, smp.pos.y + 3.6, smp.pos.z + smp.left.z * offset);
-        sign.lookAt(sign.position.clone().add(smp.left)); grp.add(sign);
-      }
-      // stop-position marker (停止位置目標) at the front of the train: yellow board on the pole beside the outer track
-      this.outer.sample(st.s + 110, smp);
-      const board = new THREE.Mesh(new THREE.PlaneGeometry(0.5, 0.7), new THREE.MeshBasicMaterial({ color: 0xffd400, side: THREE.DoubleSide }));
-      board.position.set(smp.pos.x + smp.left.x * offset * 0.55, smp.pos.y + 2.3, smp.pos.z + smp.left.z * offset * 0.55);
-      board.lookAt(board.position.clone().add(smp.tan)); grp.add(board);
-      grp.userData.station = i;
-      this.platformsGroup.add(grp);
-    });
-  }
-
-  /** Extrude real building footprints; merged in spatial chunks for culling. */
-  addBuildings(list: BuildingFootprint[]) {
-    const chunkSize = 800; const chunks = new Map<string, THREE.BufferGeometry[]>();
-    const palette = [0xd8d3c8, 0xc9c4bb, 0xe4e0d8, 0xb8b4ad, 0xdedad2, 0xcdc2b0, 0xa9a9a9, 0xe9e2d4];
-    let count = 0;
-    for (const b of list) {
-      if (b.p.length < 4) continue;
-      const shape = new THREE.Shape();
-      b.p.forEach(([lon, lat], i) => { const [e, n] = this.proj.toLocal(lon, lat); if (i === 0) shape.moveTo(e, -n); else shape.lineTo(e, -n); });
-      const h = Math.min(Math.max(b.h, 3), 200);
-      const g = new THREE.ExtrudeGeometry(shape, { depth: h, bevelEnabled: false });
-      g.rotateX(-Math.PI / 2); // extrude along +y
-      // shape was drawn in (x, z) plane with z = -n ; after rotateX(-90°) y=depth, z = -(shape y) => flip back
-      g.scale(1, 1, -1);
-      const col = new THREE.Color(palette[count % palette.length]);
-      const colors = new Float32Array(g.attributes.position.count * 3); for (let i = 0; i < colors.length; i += 3) { colors[i] = col.r; colors[i + 1] = col.g; colors[i + 2] = col.b; }
-      g.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-      const [e0, n0] = this.proj.toLocal(b.p[0][0], b.p[0][1]);
-      const key = `${Math.floor(e0 / chunkSize)},${Math.floor(-n0 / chunkSize)}`;
-      if (!chunks.has(key)) chunks.set(key, []); chunks.get(key)!.push(g); count++;
-    }
-    const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, metalness: 0.05 });
-    for (const geoms of chunks.values()) {
-      const merged = mergeGeometries(geoms); if (!merged) continue;
-      const mesh = new THREE.Mesh(merged, mat); mesh.position.y = -0.55; this.sceneryGroup.add(mesh);
-      geoms.forEach(g => g.dispose());
-    }
-    return count;
+  /** Call once per frame: re-centres the shadow camera on the viewer and applies distance LOD to detail objects. */
+  update(cameraPosition: THREE.Vector3) {
+    this.sun.target.position.copy(cameraPosition);
+    this.sun.position.copy(cameraPosition).addScaledVector(this.sunDir, 600);
+    this.sun.target.updateMatrixWorld();
+    for (const l of this.lod) l.obj.visible = l.center.distanceToSquared(cameraPosition) < l.dist2;
+    if (this.lastRes.x !== innerWidth || this.lastRes.y !== innerHeight) { this.lastRes.set(innerWidth, innerHeight); this.wireMaterial.resolution.set(innerWidth, innerHeight); }
   }
 
   setTimeOfDay(hours: number) {
@@ -202,12 +133,40 @@ export class World {
     const t = (hours - 6) / 12; const elev = Math.sin(Math.PI * Math.min(Math.max(t, 0), 1)) * 55 + (t < 0 || t > 1 ? -10 : 2);
     const az = 90 + 180 * t;
     const phi = THREE.MathUtils.degToRad(90 - elev), theta = THREE.MathUtils.degToRad(az);
-    const p = new THREE.Vector3().setFromSphericalCoords(1, phi, theta);
-    this.sun.position.copy(p).multiplyScalar(2000); this.sky.material.uniforms.sunPosition.value.copy(p);
-    const day = Math.max(0, Math.min(1, (elev + 5) / 20));
-    this.sun.intensity = 0.2 + 2.2 * day; (this.scene.fog as THREE.Fog).color.setHSL(0.6, 0.25, 0.35 + 0.5 * day);
+    this.sunDir.setFromSphericalCoords(1, phi, theta);
+    this.sky.material.uniforms.sunPosition.value.copy(this.sunDir);
+    const day = Math.max(0, Math.min(1, (elev + 5) / 20)); const dusk = Math.max(0, Math.min(1, (elev - 2) / 12));
+    this.sun.intensity = 0.15 + 2.3 * day;
+    this.sun.color.setHSL(0.09, 0.6, 0.72 + 0.28 * dusk);
+    this.sun.position.copy(this.sun.target.position).addScaledVector(this.sunDir, 600);
+    this.hemi.intensity = 0.15 + 0.65 * day;
+    this.hemi.color.setHSL(0.62, 0.5, 0.55 + 0.35 * day);
+    (this.scene.fog as THREE.Fog).color.setHSL(0.6, 0.25 - 0.1 * (1 - day), 0.18 + 0.62 * day);
+    this.scene.environmentIntensity = 0.1 + 0.5 * day;
+    const night = 1 - Math.max(0, Math.min(1, (elev + 2) / 8));
+    for (const m of this.facade.walls) m.emissiveIntensity = night * 1.1;
+    const u = this.sky.material.uniforms; u.turbidity.value = 4 + 4 * (1 - dusk); u.rayleigh.value = 1.2 + 1.6 * (1 - dusk);
+  }
+
+  private applyEnvironment() {
+    if (!this.renderer || !this.hdr || this.envTexture) return;
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    this.envTexture = pmrem.fromEquirectangular(this.hdr).texture; pmrem.dispose(); this.hdr.dispose();
+    this.scene.environment = this.envTexture;
+  }
+
+  /** Objects tagged with userData.lod (max view distance in m) are hidden beyond it in update(). */
+  private collectLod() {
+    this.lod = [];
+    const box = new THREE.Box3();
+    this.scene.traverse(o => {
+      const d = o.userData.lod as number | undefined; if (!d) return;
+      let center: THREE.Vector3;
+      if (o.userData.center) center = (o.userData.center as THREE.Vector3).clone();
+      else if ((o as THREE.InstancedMesh).isInstancedMesh) { const im = o as THREE.InstancedMesh; if (!im.boundingSphere) im.computeBoundingSphere(); center = im.boundingSphere!.center.clone(); }
+      else if ((o as THREE.Mesh).geometry) { const g = (o as THREE.Mesh).geometry; if (!g.boundingSphere) g.computeBoundingSphere(); center = g.boundingSphere!.center.clone(); }
+      else { box.setFromObject(o); center = box.getCenter(new THREE.Vector3()); }
+      this.lod.push({ obj: o, center, dist2: d * d });
+    });
   }
 }
-
-// mergeGeometries without pulling in the whole utils module typing issues
-import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';

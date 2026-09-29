@@ -19,9 +19,15 @@ export class TrainPhysics {
   tractionForce = 0;   // N (actual, after ramp)
   brakeForce = 0;      // N (actual, after build-up)
   brakePressureKPa = 0;// brake cylinder pressure indication
+  regenForce = 0;      // N, electric (regenerative) share of the brake
+  airForce = 0;        // N, pneumatic share of the brake
+  loadFactor = 1.0;    // passenger load multiplier applied to stock.passengerMassT (1.0 = spec load)
+  odometer = 0;        // m travelled (for wheel rotation / km display)
   resistance = 0;      // N
-  readonly massKg: number;
+  massKg: number;
   readonly lengthM: number;
+  /** Re-compute mass for a new passenger load (1.0 = spec load; rush hour on the Yamanote reaches ~1.6). */
+  setLoad(factor: number) { this.loadFactor = factor; this.massKg = (this.stock.tareMassT + this.stock.passengerMassT * factor) * 1000; }
   atcBrake = false;    // ATC intervention active
   ebLatched = false;   // emergency brake latched until stopped and lever returned
   wheelSlip = false;
@@ -78,12 +84,22 @@ export class TrainPhysics {
     if (bTarget > adhesionLimit) { bTarget = adhesionLimit; this.wheelSlip = true; }
     if (tTarget > adhesionLimit * 0.8) { tTarget = adhesionLimit * 0.8; this.wheelSlip = true; }
 
-    // ---- first-order response (jerk limiting / air build-up) ----
+    // ---- blended braking: regenerative first (fast, electric), air makes up the rest (slow, pneumatic) ----
+    // Regeneration fades out below ~7 km/h (E235: 回生失効) and is replaced by air; above that regen covers up to regenMaxKmhs.
+    const regenAvail = vKmh > 7 ? this.massKg * st.regenMaxKmhs * KMH * Math.min(1, (vKmh - 7) / 6) : 0;
+    const regenTarget = Math.min(bTarget, regenAvail) * (cmd === -9 ? 0 : 1); // EB is pure air on the E235
+    const airTarget = bTarget - regenTarget;
+    const kRegen = 1 - Math.exp(-dt / 0.35);                                                        // inverter response
+    const kAir = 1 - Math.exp(-dt / (cmd === -9 ? st.brakeTimeConstant * 0.6 : st.brakeTimeConstant)); // BC fill/release
+    this.regenForce += (regenTarget - this.regenForce) * kRegen;
+    this.airForce += (airTarget - this.airForce) * kAir;
+    this.brakeForce = this.regenForce + this.airForce;
+    // ---- traction with jerk limiting (E235: ≈ 0.8 m/s³ commanded jerk) ----
+    const maxDF = st.jerkLimit * this.massKg * dt;
     const kt = 1 - Math.exp(-dt / st.tractionTimeConstant);
-    const kb = 1 - Math.exp(-dt / (cmd === -9 ? st.brakeTimeConstant * 0.6 : st.brakeTimeConstant));
-    this.tractionForce += (tTarget - this.tractionForce) * kt;
-    this.brakeForce += (bTarget - this.brakeForce) * kb;
-    this.brakePressureKPa = 420 * (this.brakeForce / (this.massKg * st.serviceBrakeKmhs * KMH)); // BC ≈ 420 kPa at full service
+    let dF = (tTarget - this.tractionForce) * kt; dF = Math.max(-maxDF * 3, Math.min(maxDF, dF)); // cut-off may be faster than build-up
+    this.tractionForce += dF;
+    this.brakePressureKPa = 420 * (this.airForce / (this.massKg * st.serviceBrakeKmhs * KMH)); // BC ≈ 420 kPa at full service, air share only
 
     // ---- resistances ----
     const grade = this.track.gradeAt(this.s - this.lengthM / 2);
@@ -106,6 +122,7 @@ export class TrainPhysics {
     else this.v = vNew;
     if (this.v < 0 && cmd <= 0) this.v = 0; // no roll-back on flat with brake (simplification)
     this.s = this.track.wrap(this.s + this.v * dt);
+    this.odometer += Math.abs(this.v) * dt;
     if (this.ebLatched && Math.abs(this.v) < 0.01 && this.notch >= 0) this.ebLatched = false;
   }
 

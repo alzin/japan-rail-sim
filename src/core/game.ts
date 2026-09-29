@@ -24,6 +24,8 @@ export class Game {
 
   constructor(public outer: Track, public inner: Track, public stock: RollingStock = E235, startStationIndex = 0, startClock = 7 * 3600) {
     this.train = new TrainPhysics(stock, outer);
+    // passenger load by time of day (JR East Yamanote congestion: ~160 % at 08:00 peak, ~80 % midday, ~120 % evening)
+    const h = startClock / 3600; this.train.setLoad(h < 6 ? 0.5 : h < 9.5 ? 1.5 : h < 16 ? 0.8 : h < 20 ? 1.2 : 0.7);
     this.atc = new Atc(outer, this.train);
     // spawn stopped at the platform stop mark of the start station
     const st = outer.stations[startStationIndex];

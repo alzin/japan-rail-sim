@@ -58,7 +58,7 @@ export class Atc {
         if (!this.tascEngaged && need > 1.6 / 3.6) this.tascEngaged = true;
         if (this.tascEngaged) {
           // compensate for the brake build-up lag: aim slightly above the required rate
-          let n = Math.round((need * 1.04 + 0.02) / notchDecel);      // may be 0 = coast the last metres
+          let n = Math.round((need * 1.0 + 0.012) / notchDecel);      // may be 0 = coast the last metres
           if (d < 0.6 && v < 0.8) n = 5;                                // arrived at the mark: hold
           tascNotch = Math.max(0, Math.min(this.train.stock.brakeNotches, n));
         }

@@ -23,7 +23,7 @@ for (let k=0;k<pieces;k++){
   for (let attempt=0;attempt<4&&!ok;attempt++){
     try{
       const ac=new AbortController(); const to=setTimeout(()=>ac.abort(),100000);
-      const MIRRORS=['https://overpass.kumi.systems/api/interpreter','https://overpass-api.de/api/interpreter','https://overpass.private.coffee/api/interpreter']; const r=await fetch(MIRRORS[attempt%MIRRORS.length],{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded','User-Agent':'japan-rail-sim/0.1 (github: japan-rail-sim)'},body:'data='+encodeURIComponent(q),signal:ac.signal});
+      const MIRRORS=['https://maps.mail.ru/osm/tools/overpass/api/interpreter','https://overpass-api.de/api/interpreter','https://maps.mail.ru/osm/tools/overpass/api/interpreter']; const r=await fetch(MIRRORS[attempt%MIRRORS.length],{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded','User-Agent':'japan-rail-sim/0.1 (github: japan-rail-sim)'},body:'data='+encodeURIComponent(q),signal:ac.signal});
       clearTimeout(to);
       if(r.status===429||r.status===504){console.log(k,'status',r.status,'waiting'); await sleep(20000+attempt*10000); continue;}
       if(!r.ok){console.log(k,'status',r.status); await sleep(5000); continue;}

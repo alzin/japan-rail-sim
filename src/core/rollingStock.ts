@@ -15,7 +15,8 @@ export interface RollingStock {
   powerNotches: number; brakeNotches: number;
   regenMaxKmhs: number;            // deceleration achievable by regeneration alone
   brakeTimeConstant: number;       // s, air brake build-up
-  tractionTimeConstant: number;    // s, inverter ramp (jerk limit)
+  tractionTimeConstant: number;    // s, inverter ramp
+  jerkLimit: number;               // m/s³, commanded rate of change of acceleration
   doorsPerSide: number;
   livery: { body: string; stripe: string; stripeDark: string };
 }
@@ -30,7 +31,7 @@ export const E235: RollingStock = {
   ratedPowerKw: 3360,          // 24 × MT79 140 kW
   serviceBrakeKmhs: 4.2, emergencyBrakeKmhs: 4.5,
   powerNotches: 5, brakeNotches: 8,
-  regenMaxKmhs: 3.0, brakeTimeConstant: 0.9, tractionTimeConstant: 0.7,
+  regenMaxKmhs: 3.0, brakeTimeConstant: 0.9, tractionTimeConstant: 0.7, jerkLimit: 0.8,
   doorsPerSide: 4,
   livery: { body: '#d7d9dc', stripe: '#B1CB39', stripeDark: '#7fa11e' },
 };
