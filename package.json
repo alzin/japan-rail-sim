@@ -1,0 +1,16 @@
+{
+  "name": "japan-rail-sim",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Real-data Japanese railway driving simulator for the browser (Yamanote Line, JR East E235 series)",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "data:fetch": "node scripts/fetch-osm.mjs && node scripts/build-route.mjs",
+    "data:buildings": "node scripts/fetch-buildings.mjs"
+  },
+  "dependencies": { "three": "^0.186.1" },
+  "devDependencies": { "@types/three": "^0.186.0", "typescript": "^7.0.2", "vite": "^8.3.1" }
+}

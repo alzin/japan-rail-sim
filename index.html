@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Japan Rail Sim — 山手線 E235 運転シミュレータ</title>
+  <meta name="description" content="Real-data Japanese railway driving simulator: JR Yamanote Line built from OpenStreetMap geometry, E235 series physics, D-ATC, TASC." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;700&family=Roboto+Mono:wght@700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/src/style.css" />
+</head>
+<body>
+  <canvas id="gl"></canvas>
+  <div id="hud"></div>
+  <div id="start">
+    <div class="card">
+      <h1>山手線 外回り<br><span>Yamanote Line · E235 series driving simulator</span></h1>
+      <p>Track geometry, station positions, line speed and signalling type come from OpenStreetMap; traction, braking and resistance follow published E235 / JR practice.</p>
+      <label>出発駅 Start station <select id="start-station"></select></label>
+      <label>出発時刻 Departure <select id="start-time"><option value="25200">07:00 (朝ラッシュ)</option><option value="43200">12:00</option><option value="61200">17:00 (夕方)</option><option value="72000">20:00 (夜)</option></select></label>
+      <button id="start-btn">運転開始 · Start driving</button>
+      <small id="loading">Loading route data…</small>
+    </div>
+  </div>
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>

@@ -1,0 +1,5 @@
+node_modules
+dist
+public/data/yamanote_raw.json
+public/data/yamanote_rel.json
+scripts/*.log
