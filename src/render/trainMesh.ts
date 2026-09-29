@@ -22,7 +22,7 @@ type DoorSide = 'left' | 'right';
 export class TrainMesh {
   group = new THREE.Group();
   cars: THREE.Group[] = [];
-  cabAnchor = new THREE.Object3D(); // eye position in the leading cab (2.1 m above rail, 0.55 m left, 1.4 m behind the windscreen)
+  cabAnchor = new THREE.Object3D(); // eye position in the leading cab (2.15 m above rail, 0.55 m left, 1.0 m behind the windscreen)
   readonly detail: TrainDetail;
 
   private stock: RollingStock;

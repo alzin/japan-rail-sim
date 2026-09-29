@@ -92,7 +92,7 @@ export class World {
 
   /** Surrounding railways, roads, water and parks from public/data/corridor.json. */
   addCorridor(data: CorridorData) {
-    buildCorridor(data, this.proj, this.ground, this.tex, this.trackMats, this.corridorGroup);
+    buildCorridor(data, this.proj, this.ground, [this.outer, this.inner], this.tex, this.trackMats, this.corridorGroup);
     this.collectLod();
   }
 

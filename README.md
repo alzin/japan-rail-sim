@@ -4,26 +4,31 @@ A browser-based Japanese railway **driving** simulator built from **real data**:
 (outer loop, 外回り) with an E235-0 series 11-car train. Runs in any WebGL2 browser, no install.
 
 Existing products either visualise (Mini Tokyo 3D) or simulate on hand-built routes for Windows only
-(BVE Trainsim / openBVE). This project drives on the real map.
+(BVE Trainsim / openBVE). This project drives on the real map, on real terrain, between real buildings.
+
+![cab](docs/cab-view.jpg)
+![chase](docs/chase-view.jpg)
 
 ## What is real
 
 | Item | Source |
 |---|---|
-| Track centreline (877 points, 34.54 km, closed loop) | OpenStreetMap route relation 1972920 (outer) / 1972960 (inner), ODbL |
-| All 30 station positions and names (JP / EN / kana) and JY codes | OpenStreetMap |
-| Line speed 90 km/h, D-ATC, 1067 mm gauge, 1500 V DC, viaduct/embankment/tunnel tags | OpenStreetMap way tags |
-| Building footprints ±150 m along the line, heights from `height` / `building:levels` | OpenStreetMap (`npm run data:buildings`) |
-| E235-0: 11 cars (6M5T), 20 m cars, 302.6 t tare, 3360 kW (24 × MT79 140 kW), 3.0 km/h/s start, 4.2 / 4.5 km/h/s service / emergency brake, P1–P5 / B1–B8 / EB one-handle controller | JR East / J-TREC published specifications |
+| Track centreline (877 points, 34.54 km closed loop), both loops | OpenStreetMap route relations 1972920 / 1972960, ODbL |
+| All 30 stations (JP / EN / kana names, JY codes, positions) | OpenStreetMap |
+| Line speed 90 km/h, D-ATC, 1067 mm gauge, 1500 V DC, viaduct / embankment / tunnel sections | OpenStreetMap way tags |
+| **Ground elevation** at every track point (0.8 m – 41.5 m) | 国土地理院 GSI 5 m DEM tiles (`dem5a`, fallback `dem10b`) |
+| Buildings ±150 m with heights (`height` / `building:levels`), facades procedural | OpenStreetMap |
+| Other railways (Keihin-Tohoku, Saikyo, Tokaido, Shinkansen, subways…), roads with widths, bridges, rivers, parks | OpenStreetMap (`corridor.json`) |
+| PBR surface textures (ballast, concrete, asphalt, paving, steel, brick) + HDRI sky | Poly Haven, CC0 (`public/textures/CREDITS.md`) |
+| E235-0: 11 cars 6M5T, 20 m × 2.95 m × 3.62 m, 302.6 t tare, 3360 kW (24 × MT79 140 kW), 3.0 km/h/s start, 4.2 / 4.5 km/h/s service / emergency, one-handle P1–P5 / B1–B8 / EB, DT80 bogies 13.8 m centres, 4 doors per side at 4.82 m pitch | JR East / J-TREC published specifications |
 | Running resistance | JR EMU formula (1.65+0.0247V)Wm + (0.78+0.0028V)Wt + (0.028+0.0078(n−1))V² [kgf] |
-| Curve resistance 800/R, curve speed from 105 mm cant + 60 mm deficiency, 1067 mm gauge | JIS / JR practice |
-| D-ATC one-step brake pattern, TASC platform stop, ±35 cm platform-door tolerance, doors interlock | JR East Yamanote operating practice |
-| Timetable | Generated kinematically per segment with JR-style 5 s rounding; full loop ≈ 61–64 min like the real service |
+| Curve resistance 800/R; curve speed from 105 mm cant + 60 mm deficiency; jerk limit 0.8 m/s³; regen fade-out below 7 km/h with air blending | JIS / JR practice |
+| D-ATC one-step brake pattern incl. train-ahead spacing, TASC platform stop, ±35 cm platform-door tolerance, doors interlock, passenger load by time of day (160 % peak) | JR East Yamanote operating practice |
+| Timetable | Generated kinematically per segment with JR-style 5 s rounding; Shinagawa→Yoyogi 17 min like the real service |
 
-Not yet real (marked in code): vertical profile is inferred from OSM structure tags (viaduct +7 m, embankment +4 m,
-tunnel −9 m) instead of a DEM; platform side defaults to "island between the loops" (right for outer loop) and can be
-overridden per station with `doorSide` in the data; AI trains run a fixed 4-minute headway rather than the published
-timetable; the 3D train and stations are procedural stand-ins for future photogrammetry / licensed models.
+Still approximated (marked in code): platform side defaults to "island between the loops" (right for the outer
+loop; per-station `doorSide` override available); AI trains run a fixed 4 min headway rather than the published
+timetable; the E235 and station furniture are procedural geometry, not licensed CAD; audio is synthesised.
 
 ## Run
 
@@ -31,9 +36,20 @@ timetable; the 3D train and stations are procedural stand-ins for future photogr
 npm install
 npm run dev          # http://localhost:5173
 npm run build        # production build in dist/
-npm run data:fetch   # re-download track + stations from Overpass and rebuild the route files
-npm run data:buildings && node scripts/filter-buildings.mjs   # buildings along the line (resumable)
 ```
+
+Data pipeline (all from public sources, resumable, no npm dependencies):
+
+```bash
+npm run data:fetch                      # Overpass: track relations + stations -> route files
+npm run data:elevation                  # GSI DEM elevation onto every track point
+npm run data:buildings && node scripts/filter-buildings.mjs   # building footprints ±150 m
+npm run data:corridor                   # other railways, roads, water, parks
+node scripts/fetch-textures.mjs         # Poly Haven CC0 textures + HDRI
+```
+
+Overpass note: the main server is often overloaded; the scripts rotate mirrors and resume from progress files.
+`overpass.osm.ch` has no Japan data. `maps.mail.ru` is the most reliable fallback.
 
 ## Controls (ワンハンドルマスコン)
 
@@ -44,7 +60,7 @@ npm run data:buildings && node scripts/filter-buildings.mjs   # buildings along 
 | Space | Emergency brake (latched until stopped) |
 | N | Neutral |
 | Enter | Open / close doors (traction is inhibited until doors are closed) |
-| T | TASC auto-stop on/off (real Yamanote E235 have TASC) |
+| T | TASC auto-stop on/off |
 | H | Horn |
 | 1–5 | Cab / chase / trackside / orbit / map camera |
 | P | Pause, F ×4 time, ? hide help |
@@ -55,28 +71,32 @@ Moving with doors open triggers EB and −50.
 ## Architecture
 
 ```
-scripts/           Overpass download + route assembly (Node, no deps)
-public/data/       yamanote_outer.json / yamanote_inner.json / buildings.json
-src/core/geo.ts    WGS84 → local ENU metres
-src/core/track.ts  arc-length track (2 m samples), curvature, grade, speed limits, stations
+scripts/                   data pipeline (Node): Overpass, GSI DEM decoder, Poly Haven, filters
+public/data/               yamanote_outer.json / yamanote_inner.json (with elevation), buildings.json, corridor.json
+src/core/geo.ts            WGS84 -> local ENU metres
+src/core/track.ts          arc-length track (2 m samples), DEM elevation, curvature, grade, speed limits, stations
 src/core/rollingStock.ts   vehicle spec sheet (E235-0)
-src/core/physics.ts        traction curve, blended brake with build-up lag, resistances, adhesion
+src/core/physics.ts        traction curve, regen+air blended brake, jerk limit, resistances, adhesion, load
 src/core/atc.ts            D-ATC pattern + TASC controller
 src/core/schedule.ts       timetable generator
 src/core/game.ts           session: doors, arrivals, scoring, AI traffic, train-ahead spacing
-src/render/world.ts        rails/ballast/sleepers/catenary/viaducts/platforms/buildings/sky
-src/render/trainMesh.ts    articulated 11-car model with procedural livery textures
+src/render/world.ts        orchestrator: lighting, HDRI, shadows, composer, LOD
+src/render/world/*.ts      trackwork, terrain, catenary, stations, buildings, corridor, textures
+src/render/trainMesh.ts    articulated E235 (src/render/train/*: body profile, doors, bogies, cab interior)
 src/ui/hud.ts              TIMS-style cab display and speedometer
-src/ui/audio.ts            procedural VVVF / rolling / brake / chime audio
-src/main.ts                loop (240 Hz physics), cameras, input
+src/ui/audio.ts            procedural VVVF / rolling / joints / brake / chime audio
+src/main.ts                loop (240 Hz physics), cameras, input, snapshot hook
 ```
+
+Dev verification: with the dev server running, `window.__sim.snapshot('cab'|'chase'|'trackside'|'orbit'|'map')`
+renders one frame and returns a JPEG data URL; POST it to `/__snap?name=x` to save `docs/shots/x.jpg`.
 
 ## Roadmap to a sellable product
 
-1. Elevation: GSI 5 m DEM (国土地理院) for the real vertical profile.
-2. All JR East Tokyo lines + private railways from OSM relations (the pipeline is line-agnostic).
-3. Real timetables from the Public Transportation Open Data Center (ODPT) API, incl. live delays.
-4. Licensed 3D rolling stock and station models; photogrammetry facades along the line.
-5. Multiplayer dispatch (Cloudflare Durable Objects) and a scenario editor.
+1. Every JR East Tokyo line and the private railways through the same pipeline (it is line-agnostic).
+2. Real timetables and live delays from the Public Transportation Open Data Center (ODPT) API.
+3. Licensed rolling-stock CAD, station interiors, photogrammetry facades; recorded E235 audio.
+4. Weather, night operation with real signal/lighting inventories, rain adhesion.
+5. Multiplayer dispatch (Cloudflare Durable Objects), scenario editor, driver-training scoring reports.
 
-Map data © OpenStreetMap contributors, ODbL. Not affiliated with JR East.
+Map data © OpenStreetMap contributors, ODbL. Elevation © 国土地理院. Textures CC0 Poly Haven. Not affiliated with JR East.

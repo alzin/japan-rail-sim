@@ -7,8 +7,8 @@ export interface CabInteriorParts { lever?: THREE.BufferGeometry; leverPivot: TH
 
 /**
  * E235 cab interior inside the hollow front-end bay (x 7.88..9.75). Japan drives on the left: the seat, the
- * one-handle master controller and the TIMS screens sit left of centre. Eye point: 2.1 m above rail,
- * 0.55 m left of centre, 1.4 m behind the windscreen. Everything on the desk stays under the sightline
+ * one-handle master controller and the TIMS screens sit left of centre. Eye point: 2.15 m above rail,
+ * 0.55 m left of centre, 1.0 m behind the windscreen (so the 2.48 m windscreen fills most of the view). Everything on the desk stays under the sightline
  * from the eye over the windscreen sill (1.955 m), so nothing blocks the forward view.
  * `full` adds the movable lever, screens, seat, visor and switches; the trailing cab gets the bare shell + desk.
  */
@@ -33,13 +33,13 @@ export function addCabInterior(b: PartBins, full: boolean): CabInteriorParts {
   D.push(boxMinMax(R + 0.06, fl, 0.55, R + 0.08, 3.0, 1.22));
   M.push(box(0.03, 0.03, 0.12, R + 0.09, 2.05, 0.62));
   G.push(quad(0.9, 0.9, R + 0.03, 2.45, 0, 'px'));
-  // windscreen pillars, header and sill
-  for (const s of [1, -1]) D.push(boxMinMax(F - 0.10, 1.95, Math.min(s * 1.26, s * 1.15), F - 0.02, 3.18, Math.max(s * 1.26, s * 1.15)));
+  // windscreen A-pillars (0.12 m wide, at the body corners), header and sill
+  for (const s of [1, -1]) D.push(boxMinMax(F - 0.10, 1.95, Math.min(s * hw, s * 1.24), F - 0.02, 3.18, Math.max(s * hw, s * 1.24)));
   D.push(boxMinMax(F - 0.10, 3.12, -hw, F - 0.02, ce, hw), boxMinMax(F - 0.10, 1.85, -hw, F - 0.02, 1.955, hw));
   // desk (full width, dark grey) with a sloped instrument panel rising toward the windscreen
   D.push(boxMinMax(9.20, fl, -1.20, F - 0.10, 1.84, 1.20));
   D.push(box(0.32, 0.03, 2.40).rotateZ(0.40).translate(9.42, 1.885, 0));
-  const leverPivot = new THREE.Vector3(9.34, 1.905, -1.02), anchor = new THREE.Vector3(F - 1.4, 2.10, -0.55);
+  const leverPivot = new THREE.Vector3(9.34, 1.905, -1.02), anchor = new THREE.Vector3(F - 1.0, 2.15, -0.55);
   if (!full) return { leverPivot, anchor };
   // TIMS: two 10-inch (0.215 x 0.135 m) monitors in front of the seat, tilted back 18 degrees
   const S = b.slots[SLOT.screen];
@@ -54,7 +54,7 @@ export function addCabInterior(b: PartBins, full: boolean): CabInteriorParts {
   // switches on the right of the desk, sun visor, seat (behind the eye point)
   for (const z of [0.25, 0.35, 0.45, 0.60]) M.push(box(0.03, 0.03, 0.03, 9.40, 1.90, z));
   D.push(boxMinMax(F - 0.14, 2.92, -1.00, F - 0.13, 3.12, -0.10));
-  D.push(boxMinMax(8.20, 1.62, -0.78, 8.62, 1.70, -0.32), boxMinMax(8.12, 1.70, -0.78, 8.20, 2.25, -0.32));
-  M.push(box(0.10, 0.27, 0.10, 8.41, 1.485, -0.55));
+  D.push(boxMinMax(8.50, 1.62, -0.78, 8.92, 1.70, -0.32), boxMinMax(8.40, 1.70, -0.78, 8.50, 2.25, -0.32));
+  M.push(box(0.10, 0.27, 0.10, 8.71, 1.485, -0.55));
   return { lever, leverPivot, anchor };
 }

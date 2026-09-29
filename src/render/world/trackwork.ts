@@ -17,7 +17,7 @@ export interface TrackworkMaterials {
 export function trackworkMaterials(tex: TextureLibrary): TrackworkMaterials {
   return {
     railHead: new THREE.MeshStandardMaterial({ color: 0xcfd2d4, metalness: 0.85, roughness: 0.3 }),
-    railBody: tex.standard('metal', { color: 0x9c8672, metalness: 0.55, roughness: 0.75, normalScale: 0.6 }),
+    railBody: (() => { const m = tex.standard('metal', { metalness: 0.35, roughness: 0.78, normalScale: 0.5 }); m.map = null; m.color.set(0x5a4a3c); return m; })(),
     ballast: tex.standard('ballast', { color: 0xa39d93, roughness: 1 }),
     sleeper: tex.standard('concrete', { color: 0xb9b6ae, vertexColors: true, roughness: 0.95 }),
     concrete: tex.standard('concrete', { color: 0xcdcdc9, roughness: 0.9 }),

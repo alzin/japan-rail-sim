@@ -61,10 +61,10 @@ export function floorSlabShape(): THREE.Shape {
 }
 
 /** Cab compartment cavity cut through the front-end bay (kept inside the black face panel so no gap shows). */
-export const CAVITY = { hw: 1.26, y0: 1.34, y1: 3.22 };
+export const CAVITY = { hw: 1.36, y0: 1.34, y1: 3.22 };
 export function cavityShape(holes: THREE.Path[] = []): THREE.Shape { const s = roundedRect(-CAVITY.hw, CAVITY.y0, CAVITY.hw, CAVITY.y1, 0.40, 0.04); s.holes.push(...holes); return s; }
-/** Windscreen outline: 2.3 m wide, 1.95 to 3.18 m above rail, rounded top. */
-export function windscreenShape(): THREE.Shape { return roundedRect(-1.15, 1.95, 1.15, 3.18, 0.12, 0.06); }
+/** Windscreen outline: 2.48 m wide (pillars only 0.12 m inside the body corners), 1.95 to 3.18 m above rail, rounded top. */
+export function windscreenShape(): THREE.Shape { return roundedRect(-1.24, 1.95, 1.24, 3.18, 0.12, 0.06); }
 
 // ---------------------------------------------------------------------------------------------------------------
 // Side windows, pillars and door pockets
@@ -177,7 +177,7 @@ export interface CabFaceParts { windscreen?: THREE.BufferGeometry; head: THREE.B
 export function addCabFace(b: PartBins, hole: boolean): CabFaceParts {
   const F = DIM.front, S = b.slots;
   const win = windscreenShape();
-  const panel = roundedRect(-1.30, 1.30, 1.30, 3.50, 0.45, 0.08); if (hole) panel.holes.push(win);
+  const panel = roundedRect(-1.38, 1.30, 1.38, 3.50, 0.45, 0.08); if (hole) panel.holes.push(win);
   S[SLOT.gloss].push(shapeAtX(panel, F + 0.006, 1));
   S[SLOT.led].push(quad(1.30, 0.16, F + 0.012, 3.35, 0, 'px'));
   S[SLOT.green].push(box(0.012, 0.30, 2.50, F + 0.012, 1.68, 0));
@@ -186,7 +186,7 @@ export function addCabFace(b: PartBins, hole: boolean): CabFaceParts {
   for (const y of [1.00, 1.09, 1.18]) S[SLOT.dark].push(box(0.10, 0.05, 2.40, F + 0.03, y, 0));
   S[SLOT.stainless].push(boxMinMax(F - 0.10, 0.36, -1.35, F + 0.02, 0.86, -0.45), boxMinMax(F - 0.10, 0.36, 0.45, F + 0.02, 0.86, 1.35), boxMinMax(F - 0.10, 0.70, -0.45, F + 0.02, 0.86, 0.45));
   S[SLOT.dark].push(box(0.55, 0.20, 0.26, F + 0.15, 0.90, 0));
-  // wiper on the left (driving) side, outside the glass, parked along the sill
-  S[SLOT.rubber].push(tube(v3(F + 0.03, 1.99, -0.92), v3(F + 0.03, 2.12, -0.12), 0.014), tube(v3(F + 0.035, 2.03, -0.86), v3(F + 0.035, 2.15, -0.16), 0.012));
+  // single pantograph-type wiper (0.7 m arm, 40 mm tube) parked horizontally on the sill, below the eye sightline
+  S[SLOT.rubber].push(tube(v3(F + 0.04, 1.93, -1.00), v3(F + 0.04, 1.93, -0.30), 0.016), tube(v3(F + 0.02, 1.952, -0.98), v3(F + 0.02, 1.952, -0.32), 0.010));
   return { windscreen: hole ? shapeAtX(win, F + 0.003, 1) : undefined, head, tail };
 }

@@ -43,7 +43,7 @@ export function buildCar(mats: TrainMaterials, o: CarOptions): CarBuild {
 
   // cab face, lamps, windscreen and interior
   let windscreen: THREE.Mesh | undefined, lever: THREE.Object3D | undefined; let head: THREE.Mesh[] = [], tail: THREE.Mesh[] = [];
-  let anchor = new THREE.Vector3(DIM.front - 1.4, 2.10, -0.55);
+  let anchor = new THREE.Vector3(DIM.front - 1.0, 2.15, -0.55);
   if (cabFront) {
     const f = addCabFace(b, hollow);
     if (f.windscreen) { windscreen = new THREE.Mesh(f.windscreen, mats.clearGlass); hull.add(windscreen); }
