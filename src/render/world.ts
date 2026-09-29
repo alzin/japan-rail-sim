@@ -17,9 +17,14 @@ import { buildCatenary } from './world/catenary';
 import { buildStations, stationMaterials } from './world/stations';
 import { buildBuildings, facadeMaterials, type BuildingFootprint, type FacadeMaterials } from './world/buildings';
 import { buildCorridor, type CorridorData } from './world/corridor';
+import { StationActivity, type WorldActivityState } from './world/activity';
+import { buildCorridorDetail } from './world/corridorDetail';
+import { StreetTraffic } from './world/streetTraffic';
+import type { StationMaterials } from './world/stations';
 
 export type { BuildingFootprint } from './world/buildings';
 export type { CorridorData } from './world/corridor';
+export type { WorldActivityState } from './world/activity';
 
 const SHADOW_HALF = 150; // metres of shadow coverage around the camera
 
@@ -45,8 +50,15 @@ export class World {
   private wireMaterial: LineMaterial;
   private sunDir = new THREE.Vector3(-0.5, 0.7, -0.4).normalize();
   private renderer?: THREE.WebGLRenderer; private hdr?: THREE.DataTexture; private envTexture?: THREE.Texture;
-  private lod: { obj: THREE.Object3D; center: THREE.Vector3; dist2: number }[] = [];
+  private lod: { obj: THREE.Object3D; center: THREE.Vector3; dist2: number; horizontal: boolean }[] = [];
   private lastRes = new THREE.Vector2();
+  private activity: StationActivity; private streetTraffic?: StreetTraffic;
+  private stationMats: StationMaterials;
+  private focusPath: THREE.Vector3[] = [];
+  private quality: 'high' | 'balanced' | 'low' = 'balanced';
+  private bloom?: UnrealBloomPass; private smaa?: SMAAPass;
+  private night = 0; private hours = 10;
+  private nightBackground = new THREE.Color(0x07101c);
 
   constructor(public outer: Track, public inner: Track, public proj: LocalProjection) {
     // lighting
@@ -65,6 +77,7 @@ export class World {
     new HDRLoader().load(import.meta.env.BASE_URL + 'textures/sky.hdr', t => { this.hdr = t; this.applyEnvironment(); }, undefined, () => console.warn('sky.hdr not found — run node scripts/fetch-textures.mjs'));
 
     this.scene.add(this.trackGroup, this.sceneryGroup, this.platformsGroup, this.buildingsGroup, this.corridorGroup);
+    this.activity = new StationActivity(this.scene);
 
     // geometry relations between the loops and the ground
     this.pairOI = new LoopPair(outer, inner); this.pairIO = new LoopPair(inner, outer);
@@ -78,7 +91,11 @@ export class World {
     buildStructures(inner, this.pairIO, groundInner, runsInner, this.trackMats, this.sceneryGroup, false);
     buildTerrain(outer, this.pairOI, this.ground, runsOuter, this.tex, this.sceneryGroup);
     this.wireMaterial = buildCatenary(outer, inner, this.pairOI, this.pairIO, this.sceneryGroup).wireMaterial;
-    buildStations(outer, inner, this.pairOI, stationMaterials(this.tex), this.platformsGroup);
+    this.stationMats = stationMaterials(this.tex);
+    buildStations(outer, inner, this.pairOI, this.stationMats, this.platformsGroup, this.activity);
+    buildCorridorDetail(outer, this.tex, this.sceneryGroup);
+    const first = outer.stations.find(s => s.code === 'JY25'), next = outer.stations.find(s => s.code === 'JY24');
+    if (first && next) for (let s = first.s - 150; s < first.s + outer.distanceForward(first.s, next.s) + 150; s += 80) this.focusPath.push(outer.sample(s).pos);
     this.facade = facadeMaterials(this.tex);
     this.collectLod();
     this.setTimeOfDay(10);
@@ -86,35 +103,40 @@ export class World {
 
   /** Extrude real building footprints ([lon, lat] rings with height) into textured blocks. Returns the count built. */
   addBuildings(list: BuildingFootprint[]): number {
-    const n = buildBuildings(list, this.proj, this.ground, this.facade, this.buildingsGroup);
+    const n = buildBuildings(list, this.proj, this.ground, this.facade, this.buildingsGroup, this.focusPath);
     this.collectLod(); return n;
   }
 
   /** Surrounding railways, roads, water and parks from public/data/corridor.json. */
   addCorridor(data: CorridorData) {
     buildCorridor(data, this.proj, this.ground, [this.outer, this.inner], this.tex, this.trackMats, this.corridorGroup);
+    this.streetTraffic = new StreetTraffic(data, this.proj, this.ground, this.focusPath, this.corridorGroup);
+    this.streetTraffic.setNight(this.night); this.streetTraffic.setQuality(this.quality);
     this.collectLod();
   }
 
   /** Wires renderer-dependent setup (shadow map type, HDRI environment). Called by createComposer; usable on its own. */
   attachRenderer(renderer: THREE.WebGLRenderer) {
     this.renderer = renderer;
-    renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFShadowMap;
     this.tex.maxAnisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
     this.applyEnvironment();
+    this.setQuality(this.quality); this.setTimeOfDay(this.hours);
   }
 
   /**
-   * RenderPass -> OutputPass (tone mapping, sRGB) -> UnrealBloom (strength 0.25, threshold 0.9 on the tone-mapped image,
-   * so only the sun, lamps and highlights glow) -> SMAA. Resizes itself with the window.
+   * Bloom is evaluated in linear HDR before output tone mapping; quality can disable expensive passes.
    */
   createComposer(renderer: THREE.WebGLRenderer, camera: THREE.Camera): EffectComposer {
     this.attachRenderer(renderer);
     const composer = new EffectComposer(renderer);
     composer.addPass(new RenderPass(this.scene, camera));
+    this.bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.13, 0.25, 1.25);
+    this.smaa = new SMAAPass();
+    composer.addPass(this.bloom);
     composer.addPass(new OutputPass());
-    composer.addPass(new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.25, 0.4, 0.9));
-    composer.addPass(new SMAAPass());
+    composer.addPass(this.smaa);
+    this.setQuality(this.quality);
     addEventListener('resize', () => composer.setSize(innerWidth, innerHeight));
     return composer;
   }
@@ -124,11 +146,17 @@ export class World {
     this.sun.target.position.copy(cameraPosition);
     this.sun.position.copy(cameraPosition).addScaledVector(this.sunDir, 600);
     this.sun.target.updateMatrixWorld();
-    for (const l of this.lod) l.obj.visible = l.center.distanceToSquared(cameraPosition) < l.dist2;
+    for (const l of this.lod) {
+      const dx = l.center.x - cameraPosition.x, dz = l.center.z - cameraPosition.z;
+      const dy = l.horizontal ? 0 : l.center.y - cameraPosition.y;
+      l.obj.visible = dx * dx + dy * dy + dz * dz < l.dist2;
+    }
+    this.activity.updateView(cameraPosition); this.streetTraffic?.updateView(cameraPosition);
     if (this.lastRes.x !== innerWidth || this.lastRes.y !== innerHeight) { this.lastRes.set(innerWidth, innerHeight); this.wireMaterial.resolution.set(innerWidth, innerHeight); }
   }
 
   setTimeOfDay(hours: number) {
+    this.hours = hours;
     // sun elevation/azimuth from clock (Tokyo late September; approximate)
     const t = (hours - 6) / 12; const elev = Math.sin(Math.PI * Math.min(Math.max(t, 0), 1)) * 55 + (t < 0 || t > 1 ? -10 : 2);
     const az = 90 + 180 * t;
@@ -136,16 +164,41 @@ export class World {
     this.sunDir.setFromSphericalCoords(1, phi, theta);
     this.sky.material.uniforms.sunPosition.value.copy(this.sunDir);
     const day = Math.max(0, Math.min(1, (elev + 5) / 20)); const dusk = Math.max(0, Math.min(1, (elev - 2) / 12));
-    this.sun.intensity = 0.15 + 2.3 * day;
+    this.sun.intensity = 2.3 * day;
     this.sun.color.setHSL(0.09, 0.6, 0.72 + 0.28 * dusk);
     this.sun.position.copy(this.sun.target.position).addScaledVector(this.sunDir, 600);
-    this.hemi.intensity = 0.15 + 0.65 * day;
+    this.hemi.intensity = 0.09 + 0.71 * day;
     this.hemi.color.setHSL(0.62, 0.5, 0.55 + 0.35 * day);
-    (this.scene.fog as THREE.Fog).color.setHSL(0.6, 0.25 - 0.1 * (1 - day), 0.18 + 0.62 * day);
-    this.scene.environmentIntensity = 0.1 + 0.5 * day;
+    (this.scene.fog as THREE.Fog).color.setHSL(0.61, 0.28 - 0.1 * day, 0.035 + 0.765 * day);
+    this.scene.environmentIntensity = 0.025 + 0.65 * day;
     const night = 1 - Math.max(0, Math.min(1, (elev + 2) / 8));
-    for (const m of this.facade.walls) m.emissiveIntensity = night * 1.1;
+    this.night = night;
+    if (this.bloom) this.bloom.enabled = this.quality === 'high' && night > 0.1;
+    for (const m of this.facade.walls) m.emissiveIntensity = night * 0.7;
+    this.stationMats.light.emissiveIntensity = 0.12 + night * 2.1;
+    this.activity.setNight(night); this.streetTraffic?.setNight(night);
+    this.sky.visible = day > 0.01;
+    this.scene.background = this.nightBackground;
+    if (this.renderer) this.renderer.toneMappingExposure = 0.75 + night * 0.08;
     const u = this.sky.material.uniforms; u.turbidity.value = 4 + 4 * (1 - dusk); u.rayleigh.value = 1.2 + 1.6 * (1 - dusk);
+  }
+
+  /** Visual service activity; call with simulation state after advancing the fixed-step game. */
+  updateActivity(dt: number, state: WorldActivityState) {
+    this.activity.update(Math.min(0.1, Math.max(0, dt)), state);
+    this.streetTraffic?.update(Math.min(0.1, Math.max(0, dt)));
+  }
+
+  /** Three explicit render-cost presets; no simulation or service frequency changes. */
+  setQuality(quality: 'high' | 'balanced' | 'low') {
+    this.quality = quality;
+    if (this.bloom) this.bloom.enabled = quality === 'high' && this.night > 0.1;
+    if (this.smaa) this.smaa.enabled = quality !== 'low';
+    const size = quality === 'high' ? 2048 : quality === 'balanced' ? 1024 : 512;
+    if (this.sun.shadow.mapSize.x !== size) {
+      this.sun.shadow.mapSize.set(size, size); this.sun.shadow.map?.dispose(); this.sun.shadow.map = null;
+    }
+    this.activity.setQuality(quality); this.streetTraffic?.setQuality(quality);
   }
 
   private applyEnvironment() {
@@ -166,7 +219,7 @@ export class World {
       else if ((o as THREE.InstancedMesh).isInstancedMesh) { const im = o as THREE.InstancedMesh; if (!im.boundingSphere) im.computeBoundingSphere(); center = im.boundingSphere!.center.clone(); }
       else if ((o as THREE.Mesh).geometry) { const g = (o as THREE.Mesh).geometry; if (!g.boundingSphere) g.computeBoundingSphere(); center = g.boundingSphere!.center.clone(); }
       else { box.setFromObject(o); center = box.getCenter(new THREE.Vector3()); }
-      this.lod.push({ obj: o, center, dist2: d * d });
+      this.lod.push({ obj: o, center, dist2: d * d, horizontal: !!o.userData.lodHorizontal });
     });
   }
 }

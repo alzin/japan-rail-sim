@@ -10,6 +10,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
+    "test": "node --experimental-transform-types tests/run.mjs",
     "preview": "vite preview",
     "data:fetch": "node scripts/fetch-osm.mjs && node scripts/build-route.mjs",
     "data:buildings": "node scripts/fetch-buildings.mjs",

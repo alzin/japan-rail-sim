@@ -19,7 +19,8 @@ export class Atc {
   state: AtcState = { limit: 90, pattern: 90, target: null, braking: false, trainAheadDist: null };
   tascEnabled = false;
   tascEngaged = false;
-  private release = false;
+  private lookaheadS = NaN;
+  private limits: { limit: number; at: number }[] = [];
   readonly patternDecel = 2.6 / 3.6; // m/s² — D-ATC one-step pattern (~2.6 km/h/s)
   readonly margin = 3;               // km/h above pattern before brake applies
 
@@ -29,10 +30,16 @@ export class Atc {
   update(trainAheadTail: number | null, stopTarget: number | null): { tascNotch: number } {
     const s = this.train.s; const vKmh = this.train.v * 3.6;
     let pattern = this.track.speedLimit(s); let limit = pattern; let target: AtcState['target'] = null;
-    // limits ahead (lookahead 1500 m)
-    for (const l of this.track.limitAhead(s, 1500)) {
-      const p = this.patternSpeed(l.limit, l.at);
-      if (p < pattern) { pattern = p; target = { speed: l.limit, dist: l.at }; }
+    // Cache the route scan between two-metre track samples. This controller runs
+    // at 240 Hz; rescanning 750 samples on every stationary tick wastes CPU.
+    let advanced = this.track.distanceForward(this.lookaheadS, s);
+    if (!Number.isFinite(this.lookaheadS) || advanced >= 2) {
+      this.lookaheadS = s; this.limits = this.track.limitAhead(s, 1502); advanced = 0;
+    }
+    for (const l of this.limits) {
+      const dist = Math.max(0, l.at - advanced);
+      const p = this.patternSpeed(l.limit, dist);
+      if (p < pattern) { pattern = p; target = { speed: l.limit, dist }; }
     }
     // train ahead: stop pattern to 50 m short of its tail
     let aheadDist: number | null = null;
@@ -42,15 +49,16 @@ export class Atc {
       if (p < pattern) { pattern = p; target = { speed: 0, dist: Math.max(aheadDist, 0) }; }
     }
     // intervention with hysteresis
-    if (vKmh > pattern + this.margin) { this.release = false; this.train.atcBrake = true; }
-    else if (vKmh < pattern - 2) { this.release = true; this.train.atcBrake = false; }
+    if (vKmh > pattern + this.margin || (aheadDist !== null && aheadDist <= 5)) this.train.atcBrake = true;
+    else if (vKmh < pattern - 2) this.train.atcBrake = false;
     this.state = { limit: Math.round(limit), pattern: Math.round(pattern), target, braking: this.train.atcBrake, trainAheadDist: aheadDist };
 
     // TASC: brake-notch controller. Engages when the deceleration needed to stop at the mark exceeds ~1.6 km/h/s,
     // then continuously re-computes the notch (0.525 km/h/s per notch on the E235) with hysteresis, easing off for the final metres.
     let tascNotch = 0;
     if (this.tascEnabled && stopTarget !== null) {
-      const d = this.track.distanceForward(s, stopTarget);
+      const forward = this.track.distanceForward(s, stopTarget);
+      const d = forward > this.track.length / 2 ? forward - this.track.length : forward;
       const v = this.train.v;
       if (d < 700 && d > 0.02 && d < this.track.length - 50) {
         const need = (v * v) / (2 * Math.max(d - 0.25, 0.05));      // m/s² required to stop exactly at the mark
@@ -58,13 +66,17 @@ export class Atc {
         if (!this.tascEngaged && need > 1.6 / 3.6) this.tascEngaged = true;
         if (this.tascEngaged) {
           // compensate for the brake build-up lag: aim slightly above the required rate
-          let n = Math.round((need * 1.0 + 0.012) / notchDecel);      // may be 0 = coast the last metres
+          const passiveDecel = this.train.resistance / this.train.massKg;
+          let n = Math.round((need + 0.012 - passiveDecel) / notchDecel); // compensate uphill/downhill grade
           if (d < 0.6 && v < 0.8) n = 5;                                // arrived at the mark: hold
           tascNotch = Math.max(0, Math.min(this.train.stock.brakeNotches, n));
         }
       }
-      if (v < 0.01 && this.tascEngaged && d < 5) this.tascEngaged = false;
-      if (d >= 700) this.tascEngaged = false;
+      // Do not release a brake into residual traction at the stop mark, or let a
+      // tiny overrun turn the target into a full-loop distance and cancel TASC.
+      if (d <= 0.02 && d > -100 && this.tascEngaged) tascNotch = this.train.stock.brakeNotches;
+      if (v < 0.01 && d > 20) this.tascEngaged = false;
+      if (d >= 700 || d <= -100) this.tascEngaged = false;
     } else this.tascEngaged = false;
     return { tascNotch: this.tascEngaged ? tascNotch : 0 };
   }

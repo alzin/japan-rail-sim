@@ -9,6 +9,10 @@
  */
 export class TrainAudio {
   private ctx?: AudioContext; private master?: GainNode;
+  private output?: GainNode; private perspective?: GainNode; private cabinFilter?: BiquadFilterNode; private panner?: StereoPannerNode;
+  private ambience?: GainNode;
+  private traffic: { gain: GainNode; pan: StereoPannerNode; filter: BiquadFilterNode; source: AudioBufferSourceNode }[] = [];
+  private paused = false; private volume = .6;
   private motor: OscillatorNode[] = []; private motorGain?: GainNode; private motorFilter?: BiquadFilterNode;
   private carrier?: OscillatorNode; private carrierGain?: GainNode;
   private roll?: AudioBufferSourceNode; private rollGain?: GainNode; private rollFilter?: BiquadFilterNode;
@@ -22,7 +26,10 @@ export class TrainAudio {
     const ctx = new AudioContext(); this.ctx = ctx;
     this.master = ctx.createGain(); this.master.gain.value = 0.55;
     const comp = ctx.createDynamicsCompressor(); comp.threshold.value = -12; comp.ratio.value = 4;
-    this.master.connect(comp).connect(ctx.destination);
+    this.output = ctx.createGain(); this.output.gain.value = this.paused ? 0 : this.volume;
+    this.perspective = ctx.createGain(); this.cabinFilter = ctx.createBiquadFilter(); this.cabinFilter.type = 'lowpass'; this.cabinFilter.frequency.value = 1800;
+    this.panner = ctx.createStereoPanner();
+    this.master.connect(this.cabinFilter).connect(this.perspective).connect(this.panner).connect(comp); comp.connect(this.output).connect(ctx.destination);
     // motor: fundamental + 2 harmonics through a band-pass that follows speed
     this.motorGain = ctx.createGain(); this.motorGain.gain.value = 0;
     this.motorFilter = ctx.createBiquadFilter(); this.motorFilter.type = 'bandpass'; this.motorFilter.Q.value = 1.2; this.motorFilter.frequency.value = 400;
@@ -38,6 +45,17 @@ export class TrainAudio {
     const len = ctx.sampleRate * 3; const buf = ctx.createBuffer(1, len, ctx.sampleRate); const d = buf.getChannelData(0); let last = 0;
     for (let i = 0; i < len; i++) { const w = Math.random() * 2 - 1; last = (last + 0.02 * w) / 1.02; d[i] = last * 3.5; }
     this.noise = buf;
+    // Quiet station/city bed remains at the camera; train sources attenuate separately.
+    const ambient = ctx.createBufferSource(); ambient.buffer = buf; ambient.loop = true;
+    const ambientFilter = ctx.createBiquadFilter(); ambientFilter.type = 'lowpass'; ambientFilter.frequency.value = 500;
+    this.ambience = ctx.createGain(); this.ambience.gain.value = 0;
+    ambient.connect(ambientFilter).connect(this.ambience).connect(comp); ambient.start();
+    for (let i = 0; i < 2; i++) {
+      const source = ctx.createBufferSource(); source.buffer = buf; source.loop = true;
+      const gain = ctx.createGain(); gain.gain.value = 0; const pan = ctx.createStereoPanner();
+      const filter = ctx.createBiquadFilter(); filter.type = 'bandpass'; filter.frequency.value = 350; filter.Q.value = .5;
+      source.connect(filter).connect(gain).connect(pan).connect(comp); source.start(); this.traffic.push({source, gain, pan, filter});
+    }
     this.roll = ctx.createBufferSource(); this.roll.buffer = buf; this.roll.loop = true;
     this.rollFilter = ctx.createBiquadFilter(); this.rollFilter.type = 'lowpass'; this.rollFilter.frequency.value = 400;
     this.rollGain = ctx.createGain(); this.rollGain.gain.value = 0; this.roll.connect(this.rollFilter).connect(this.rollGain).connect(this.master); this.roll.start();
@@ -50,9 +68,27 @@ export class TrainAudio {
     this.enabled = true;
   }
 
+  setVolume(value: number) { this.volume = Math.max(0, Math.min(1, value)); if (this.ctx) this.output?.gain.setTargetAtTime(this.paused ? 0 : this.volume, this.ctx.currentTime, .08); }
+  setPaused(value: boolean) { if (this.paused === value) return; this.paused = value; if (this.ctx) this.output?.gain.setTargetAtTime(value ? 0 : this.volume, this.ctx.currentTime, .04); }
+  setPerspective(cab: boolean, distance: number, lateral: number, atStation: boolean) {
+    if (!this.ctx) return; const now = this.ctx.currentTime;
+    this.cabinFilter?.frequency.setTargetAtTime(cab ? 1900 : 15000, now, .15);
+    this.perspective?.gain.setTargetAtTime(cab ? .65 : Math.min(1.4, 20 / Math.max(15, distance)), now, .1);
+    this.panner?.pan.setTargetAtTime(cab ? 0 : Math.max(-.95, Math.min(.95, lateral / Math.max(12, distance))), now, .08);
+    this.ambience?.gain.setTargetAtTime((atStation ? .045 : .014) * (cab ? .25 : 1), now, .5);
+  }
+  updateTraffic(trains: { distance: number; lateral: number; speedKmh: number }[], cab: boolean) {
+    if (!this.ctx || this.paused) return; const now = this.ctx.currentTime;
+    this.traffic.forEach((voice, i) => {
+      const t = trains[i], level = t ? Math.min(.22, 3 / Math.max(12, t.distance)) * Math.min(1, t.speedKmh / 35) * (cab ? .2 : 1) : 0;
+      voice.gain.gain.setTargetAtTime(level, now, .15);
+      if (t) { voice.pan.pan.setTargetAtTime(Math.max(-1, Math.min(1, t.lateral / Math.max(12, t.distance))), now, .1); voice.filter.frequency.setTargetAtTime(180 + t.speedKmh * 8, now, .1); voice.source.playbackRate.setTargetAtTime(.6 + t.speedKmh / 100, now, .1); }
+    });
+  }
+
   /** vKmh, traction fraction 0..1, brake fraction 0..1 (regen+air), regen fraction, frame dt, curvature (1/m) for flange squeal. */
   update(vKmh: number, tractionFrac: number, brakeFrac: number, dt: number, regenFrac = 0, curvature = 0) {
-    if (!this.ctx || !this.enabled) return; const t = this.ctx.currentTime;
+    if (!this.ctx || !this.enabled || this.paused) return; const t = this.ctx.currentTime;
     // motor electrical frequency (Hz) ~ 2.9 × km/h; audible fundamental is that × 2 (magnetic noise)
     const fe = Math.max(4, vKmh * 2.9);
     for (const o of this.motor) o.frequency.setTargetAtTime(fe * 2 * (o as any).__mult, t, 0.04);

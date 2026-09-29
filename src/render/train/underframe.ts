@@ -8,13 +8,20 @@ export const AXLE_X = [-DIM.bogieCentre - DIM.wheelbase / 2, -DIM.bogieCentre + 
 /** Pantograph base position along the car (PS33H single-arm, one per motor-car pair). */
 export const PANTO_X = -4.5;
 
-/** Side skirts, DT80 bogie frames, underfloor equipment, reservoirs, rear gangway bellows and coupler. */
+/** Side skirts, underfloor equipment, reservoirs, rear gangway bellows and coupler. Bogies have their own track frames. */
 export function addUnderframe(b: PartBins, gangway: boolean) {
   const D = b.slots[SLOT.dark], M = b.slots[SLOT.darkMetal];
   // side sill skirts (recessed 60 mm under the body sill at 0.92 m)
   for (const s of [1, -1]) D.push(boxMinMax(-9.6, 0.62, Math.min(s * 1.30, s * 1.37), 9.6, 0.94, Math.max(s * 1.30, s * 1.37)));
-  // bogies: side frames, bolster transom, axle boxes, air springs, brake cylinders
-  for (const bx of [-DIM.bogieCentre, DIM.bogieCentre]) {
+  // underfloor equipment: VVVF inverter / SIV, brake control, compressor, battery, main reservoirs
+  D.push(box(2.4, 0.55, 2.5, -2.6, 0.66, 0), box(1.8, 0.50, 2.5, 0.3, 0.68, 0), box(1.3, 0.50, 2.3, 2.3, 0.68, 0), box(1.0, 0.50, 1.6, -4.7, 0.68, 0.3));
+  for (const s of [1, -1]) M.push(cylX(0.24, 1.6, 4.3, 0.62, s * 0.6));
+  if (gangway) D.push(box(0.5, 1.9, 1.3, -10.0, DIM.floor + 0.95, 0), box(0.5, 0.20, 0.26, -10.0, 0.90, 0));
+}
+
+/** DT80 bogie around its own origin; the two wheelsets are mounted separately. */
+export function addBogieFrame(b: PartBins) {
+  const D = b.slots[SLOT.dark], M = b.slots[SLOT.darkMetal], bx = 0;
     for (const s of [1, -1]) {
       D.push(boxMinMax(bx - 1.45, 0.60, s * 1.10 - 0.07, bx + 1.45, 0.86, s * 1.10 + 0.07));
       for (const wx of [-DIM.wheelbase / 2, DIM.wheelbase / 2]) D.push(box(0.30, 0.30, 0.18, bx + wx, DIM.wheelR, s * 1.10));
@@ -22,12 +29,6 @@ export function addUnderframe(b: PartBins, gangway: boolean) {
       D.push(box(0.18, 0.22, 0.18, bx + s * 0.35, 0.55, -s * 0.85));
     }
     D.push(box(0.50, 0.30, 2.05, bx, 0.75, 0));
-  }
-  // underfloor equipment: VVVF inverter / SIV, brake control, compressor, battery, main reservoirs
-  D.push(box(2.4, 0.55, 2.5, -2.6, 0.66, 0), box(1.8, 0.50, 2.5, 0.3, 0.68, 0), box(1.3, 0.50, 2.3, 2.3, 0.68, 0), box(1.0, 0.50, 1.6, -4.7, 0.68, 0.3));
-  for (const s of [1, -1]) M.push(cylX(0.24, 1.6, 4.3, 0.62, s * 0.6));
-  // gangway bellows (1.3 x 1.9 x 0.5 m) and coupler in the 0.5 m gap behind this car
-  if (gangway) D.push(box(0.5, 1.9, 1.3, -10.0, DIM.floor + 0.95, 0), box(0.5, 0.20, 0.26, -10.0, 0.90, 0));
 }
 
 /** Roof: AU737 air-conditioner (one per car, top at 4.0 m), ventilators and the thin Yamanote-green band along the roof edge. */
@@ -39,7 +40,12 @@ export function addRoof(b: PartBins) {
 /** One axle with two 860 mm wheels (on the 1067 mm gauge), built about the axle centre so the mesh can spin about z. */
 export function axleGeometry(): THREE.BufferGeometry {
   const parts = [cylZ(0.075, 1.30, 0, 0, 0, 10)];
-  for (const s of [1, -1]) parts.push(cylZ(DIM.wheelR, 0.13, 0, 0, s * 0.56), cylZ(0.14, 0.16, 0, 0, s * 0.56, 12));
+  for (const s of [1, -1]) {
+    // Tread straddles the rail centre; the shallow flange is on the gauge side.
+    parts.push(cylZ(DIM.wheelR, 0.12, 0, 0, s * (DIM.gauge / 2 + 0.025)), cylZ(DIM.wheelR + 0.022, 0.018, 0, 0, s * (DIM.gauge / 2 - 0.045)), cylZ(0.14, 0.16, 0, 0, s * 0.56, 12));
+    // Visible bolt circles make wheel rotation legible in low speed trackside views.
+    for (let i = 0; i < 6; i++) { const a = i * Math.PI / 3; parts.push(cylZ(0.022, 0.012, Math.cos(a) * 0.22, Math.sin(a) * 0.22, s * 0.625, 6)); }
+  }
   return mergeAll(parts)!;
 }
 

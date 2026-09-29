@@ -16,6 +16,11 @@ export class TrainPhysics {
   v = 0;               // m/s
   a = 0;               // m/s²
   notch = 0;           // -9 = EB, -8..-1 brakes, 0 neutral, 1..5 power
+  appliedNotch = 0;    // resolved command; automatic systems never rewrite the driver's handle
+  automaticNotch: number | null = null;
+  automaticBrakeNotch = 0;
+  tractionInterlocked = false;
+  holdingBrake = false;
   tractionForce = 0;   // N (actual, after ramp)
   brakeForce = 0;      // N (actual, after build-up)
   brakePressureKPa = 0;// brake cylinder pressure indication
@@ -61,9 +66,14 @@ export class TrainPhysics {
   step(dt: number, extraBrakeNotch = 0) {
     const st = this.stock;
     // ---- command resolution ----
-    let cmd = this.notch;
+    let cmd = this.automaticNotch ?? this.notch;
+    if (this.notch < 0) cmd = Math.min(cmd, this.notch);
+    if (this.automaticBrakeNotch > 0) cmd = Math.min(cmd, -this.automaticBrakeNotch);
+    if (this.tractionInterlocked) cmd = Math.min(cmd, 0);
+    if (this.holdingBrake) cmd = Math.min(cmd, -st.brakeNotches);
     if (this.ebLatched) cmd = -9;
     if (this.atcBrake) cmd = Math.min(cmd, -Math.max(extraBrakeNotch, st.brakeNotches));
+    this.appliedNotch = cmd;
     const vKmh = this.v * 3.6;
 
     // ---- traction target ----
@@ -111,11 +121,16 @@ export class TrainPhysics {
     this.resistance = (rRun + rCurve) * vSign + rGrade;
 
     // ---- integrate ----
+    // Door/ATC interlocks cut the inverter immediately, including residual tractive effort.
+    if (this.tractionInterlocked || this.atcBrake || this.ebLatched) this.tractionForce = 0;
     let f = this.tractionForce - this.resistance;
     // brakes oppose motion; at rest they hold
     if (Math.abs(this.v) > 0.02) f -= this.brakeForce * Math.sign(this.v);
     else if (Math.abs(f) <= this.brakeForce) { f = 0; this.v = 0; }
     else f -= this.brakeForce * Math.sign(f);
+    // A stationary holding brake is already charged; grade must not creep the train
+    // while the pneumatic simulation catches up after spawn or a station stop.
+    if (this.holdingBrake && Math.abs(this.v) < 0.02) { f = 0; this.v = 0; }
     this.a = f / this.massKg;
     const vNew = this.v + this.a * dt;
     if (this.v !== 0 && Math.sign(vNew) !== Math.sign(this.v) && cmd <= 0) { this.v = 0; this.a = 0; }

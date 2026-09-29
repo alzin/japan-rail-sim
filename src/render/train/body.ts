@@ -134,11 +134,20 @@ export function leafParts(lb: LeafBins, xl: number, side: 1 | -1, meetAt: 'x0' |
 // Body shell segments and saloon interior
 
 /** Extruded body: 5 solid bays with the glazing recess, 4 door bays split into roof cap + floor slab (real openings). */
-export function addBodySegments(b: PartBins, hollowCab: boolean) {
+export function addBodySegments(b: PartBins, hollowCab: boolean, cabFront = true) {
   const st = b.slots[SLOT.stainless];
   const bays: [number, number][] = [[-9.75, -7.88], [-6.58, -3.06], [-1.76, 1.76], [3.06, 6.58]];
-  for (const [x0, x1] of bays) st.push(extrudeX(bodyShape(DIM.bodyBottom, true), x0, x1));
-  st.push(extrudeX(bodyShape(DIM.bodyBottom, true, hollowCab ? [cavityShape()] : []), DIM.cabRear, DIM.front));
+  if (!cabFront) bays.push([DIM.cabRear, DIM.front]);
+  // The saloon is a shell, with actual side-window openings. A solid extrusion behind
+  // transparent glazing hides all interior depth and makes windows look painted on.
+  const r = rightHalf(DIM.winHead, false);
+  const outer = [...r, ...r.slice(0, -1).reverse().map(([x, y]) => [-x, y] as XY)];
+  const roof = shapeOf([...outer, ...outer.slice().reverse().map(([x, y]) => [x * 0.96, y - 0.06] as XY)]);
+  for (const [x0, x1] of bays) {
+    st.push(extrudeX(roof, x0, x1), extrudeX(floorSlabShape(), x0, x1));
+    for (const s of [-1, 1] as const) st.push(extrudeX(leafShape(DIM.bodyBottom, DIM.winSill, s, 0, 0.07), x0, x1));
+  }
+  if (cabFront) st.push(extrudeX(bodyShape(DIM.bodyBottom, true, hollowCab ? [cavityShape()] : []), DIM.cabRear, DIM.front));
   for (const xc of DIM.doorCentres) {
     st.push(extrudeX(bodyShape(DIM.doorTop, false), xc - DIM.leafWidth, xc + DIM.leafWidth));
     st.push(extrudeX(floorSlabShape(), xc - DIM.leafWidth, xc + DIM.leafWidth));
@@ -152,10 +161,27 @@ export function addSaloonInterior(b: PartBins, cabFront: boolean) {
   it.push(quad(x1 - x0, 2 * hw, (x0 + x1) / 2, yF, 0, 'py'), quad(x1 - x0, 2 * hw, (x0 + x1) / 2, yC, 0, 'ny'),
     quad(2 * hw, yC - yF, x0, yc, 0, 'px'), quad(2 * hw, yC - yF, x1, yc, 0, 'nx'));
   const walls: [number, number][] = [[x0, -7.88], [-6.58, -3.06], [-1.76, 1.76], [3.06, 6.58], [7.88, x1]];
-  for (const [a, c] of walls) if (c > a + 0.01) for (const s of [1, -1] as const) it.push(quad(c - a, yC - yF, (a + c) / 2, yc, s * hw, s > 0 ? 'nz' : 'pz'));
+  for (const [a, c] of walls) if (c > a + 0.01) for (const s of [1, -1] as const) {
+    it.push(quad(c - a, DIM.winSill - yF, (a + c) / 2, (DIM.winSill + yF) / 2, s * hw, s > 0 ? 'nz' : 'pz'));
+    it.push(quad(c - a, yC - DIM.winHead, (a + c) / 2, (yC + DIM.winHead) / 2, s * hw, s > 0 ? 'nz' : 'pz'));
+  }
   const seat = b.slots[SLOT.seat];
   for (const [a, c] of [[-6.58, -3.06], [-1.76, 1.76], [3.06, 6.58]]) for (const s of [1, -1]) seat.push(box(2.2, 0.44, 0.46, (a + c) / 2, DIM.floor + 0.22, s * 1.15));
   for (const s of [1, -1]) { seat.push(box(1.1, 0.44, 0.46, -8.65, DIM.floor + 0.22, s * 1.15)); if (!cabFront) seat.push(box(1.1, 0.44, 0.46, 8.65, DIM.floor + 0.22, s * 1.15)); }
+  // Handrails, seat backs and sparse seated commuters establish human scale through
+  // the recessed windows without adding per-passenger objects or runtime animations.
+  const metal = b.slots[SLOT.darkMetal], people = b.slots[SLOT.dark];
+  for (const s of [-1, 1]) {
+    for (const x of [-5.55, -4.7, 0.55, 4.7]) {
+      const z = s * 1.03;
+      people.push(box(0.37, 0.52, 0.25, x, 1.81, z));
+      people.push(new THREE.SphereGeometry(0.115, 10, 7).scale(0.9, 1.15, 0.9).translate(x, 2.17, z));
+      people.push(box(0.30, 0.12, 0.38, x, 1.57, s * 0.89), box(0.11, 0.37, 0.12, x - 0.09, 1.33, s * 0.75), box(0.11, 0.37, 0.12, x + 0.09, 1.33, s * 0.75));
+    }
+    for (const x of [-6.1, -3.5, -1.3, 1.3, 3.5, 6.1]) metal.push(tube(v3(x, 1.57, s * 0.86), v3(x, 3.12, s * 0.86), 0.015));
+    metal.push(tube(v3(-9.1, 2.94, s * 0.78), v3(7.65, 2.94, s * 0.78), 0.016));
+    for (const x of [-4.82, 0, 4.82]) seat.push(box(2.2, 0.43, 0.09, x, 1.74, s * 1.34));
+  }
 }
 
 /** Body UVs for the corrugation normal map: u = height / 4 m, v = length / 10 m (see materials.ts). */

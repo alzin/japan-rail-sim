@@ -3,6 +3,7 @@ import type { Track } from '../../core/track';
 import { chunkRanges, frameMatrix, InstanceBatch, mergedMesh, newSample, ribbon, type Section } from './geom';
 import type { GroundProfile, LoopPair } from './ground';
 import type { TextureLibrary } from './textures';
+import { RAIL_HEAD_HEIGHT } from './dimensions';
 
 export const GAUGE = 1.067;
 const CHUNK = 1000;
@@ -28,8 +29,8 @@ export function trackworkMaterials(tex: TextureLibrary): TrackworkMaterials {
 
 /** JIS 60 kg rail profile (metres): foot 145 mm, head 65 mm, height 174 mm, drawn with the solid on the right. */
 function railBodyStrip(c: number): [number, number][] {
-  return [[c + 0.0325, 0.174], [c + 0.0325, 0.14], [c + 0.009, 0.125], [c + 0.009, 0.03], [c + 0.0725, 0.012], [c + 0.0725, 0.0],
-    [c - 0.0725, 0.0], [c - 0.0725, 0.012], [c - 0.009, 0.03], [c - 0.009, 0.125], [c - 0.0325, 0.14], [c - 0.0325, 0.174]];
+  return [[c + 0.0325, RAIL_HEAD_HEIGHT], [c + 0.0325, 0.14], [c + 0.009, 0.125], [c + 0.009, 0.03], [c + 0.0725, 0.012], [c + 0.0725, 0.0],
+    [c - 0.0725, 0.0], [c - 0.0725, 0.012], [c - 0.009, 0.03], [c - 0.009, 0.125], [c - 0.0325, 0.14], [c - 0.0325, RAIL_HEAD_HEIGHT]];
 }
 
 export type FormationClass = 'ground' | 'viaduct' | 'embank' | 'cut' | 'tunnel';
@@ -67,8 +68,9 @@ export function classifyRuns(track: Track, ground: GroundProfile, step = 5): Run
 /** Rails, sleepers and ballast for one loop. `pair.gap(s)` gives the other loop's lateral offset in this frame. */
 export function buildPermanentWay(track: Track, pair: LoopPair, mats: TrackworkMaterials, group: THREE.Group) {
   const L = track.length; const half = GAUGE / 2 + 0.0325;
+  const variedBallast = mats.ballast.clone(); variedBallast.vertexColors = true;
   const bodySec: Section = [railBodyStrip(-half), railBodyStrip(half)];
-  const headSec: Section = [[[-half - 0.0325, 0.174], [-half + 0.0325, 0.174]], [[half - 0.0325, 0.174], [half + 0.0325, 0.174]]];
+  const headSec: Section = [[[-half - 0.0325, RAIL_HEAD_HEIGHT], [-half + 0.0325, RAIL_HEAD_HEIGHT]], [[half - 0.0325, RAIL_HEAD_HEIGHT], [half + 0.0325, RAIL_HEAD_HEIGHT]]];
   const ballastSec = (s: number): Section => {
     const g = Math.abs(pair.gap(s));
     // shoulder toward the other loop shrinks so the two beds meet at the midline instead of overlapping
@@ -79,8 +81,16 @@ export function buildPermanentWay(track: Track, pair: LoopPair, mats: TrackworkM
   };
   for (const [a, b] of chunkRanges(0, L, CHUNK)) {
     const body = mergedMesh([ribbon(track, { from: a, to: b, step: 3, section: bodySec, uScale: 2, vScale: 0.6 })], mats.railBody, 'cast');
-    const head = mergedMesh([ribbon(track, { from: a, to: b, step: 3, section: headSec, uScale: 2, vScale: 0.065 })], mats.railHead, 'none');
-    const bal = mergedMesh([ribbon(track, { from: a, to: b, step: 4, section: ballastSec, uScale: 2, vScale: 2 })], mats.ballast, 'receive');
+    const head = mergedMesh([ribbon(track, { from: a, to: b, step: 3, section: headSec, uScale: 2, vScale: 0.065 })], mats.railHead, 'receive');
+    const ballastGeometry = ribbon(track, { from: a, to: b, step: 4, section: ballastSec, uScale: 2, vScale: 2 });
+    const positions = ballastGeometry.getAttribute('position'), colors = new Float32Array(positions.count * 3);
+    for (let i = 0; i < positions.count; i++) {
+      const x = positions.getX(i), z = positions.getZ(i);
+      const shade = 0.82 + 0.1 * Math.sin(x * 0.13 + z * 0.07) + 0.055 * Math.sin(x * 0.029 - z * 0.041);
+      colors.set([shade, shade * 0.97, shade * 0.92], i * 3);
+    }
+    ballastGeometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    const bal = mergedMesh([ballastGeometry], variedBallast, 'receive');
     if (body) group.add(body); if (head) group.add(head); if (bal) group.add(bal);
   }
   // sleepers: PC type-3 (2.0 m x 0.25 m x 0.17 m) with four dark fasteners, every 0.625 m (39 per 25 m rail)
@@ -93,7 +103,7 @@ export function buildPermanentWay(track: Track, pair: LoopPair, mats: TrackworkM
   const batch = new InstanceBatch(sleeperGeom, mats.sleeper, CHUNK);
   const smp = newSample(); const m = new THREE.Matrix4();
   for (let s = 0; s < L; s += 0.625) { track.sample(s, smp); batch.add(frameMatrix(smp, 0, 0, 1, 1, 1, m), s); }
-  batch.build('cast').forEach(im => { im.userData.lod = 2500; group.add(im); });
+  batch.build('both').forEach(im => { im.userData.lod = 2500; group.add(im); });
 }
 
 /** Viaduct decks, parapets, piers, embankment slopes, retaining walls and tunnel linings for one loop. */

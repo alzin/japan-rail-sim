@@ -32,20 +32,22 @@ export interface TrainMaterials {
   lensOff: THREE.MeshStandardMaterial;
   tintedGlass: THREE.MeshPhysicalMaterial;
   clearGlass: THREE.MeshPhysicalMaterial;
-  envMap: THREE.Texture;
 }
 
 const cache = new Map<string, TrainMaterials>();
 
-/** Small procedural sky/ground equirect used as reflection source (the world has no environment map). */
-function makeEnvMap(): THREE.Texture {
+/** Brushed steel variation: deterministic grain and a gently weathered lower sill. */
+function steelRoughness(): THREE.CanvasTexture {
   const c = document.createElement('canvas'); c.width = 256; c.height = 128; const g = c.getContext('2d')!;
-  const grad = g.createLinearGradient(0, 0, 0, 128);
-  grad.addColorStop(0, '#6d8dbd'); grad.addColorStop(0.42, '#c9d8e8'); grad.addColorStop(0.5, '#eef2f6');
-  grad.addColorStop(0.55, '#8d8b82'); grad.addColorStop(1, '#3a3a36');
-  g.fillStyle = grad; g.fillRect(0, 0, 256, 128);
-  const t = new THREE.CanvasTexture(c); t.mapping = THREE.EquirectangularReflectionMapping; t.colorSpace = THREE.SRGBColorSpace;
-  return t;
+  const image = g.createImageData(c.width, c.height);
+  for (let y = 0; y < c.height; y++) for (let x = 0; x < c.width; x++) {
+    const grain = Math.sin(y * 92.71 + x * 0.02) * 9 + Math.sin(x * 0.61) * 3;
+    const sill = Math.max(0, 1 - Math.abs(x / 64 - 1.0) / 0.32) * 32;
+    const value = 190 + grain + sill, i = (y * c.width + x) * 4;
+    image.data[i] = image.data[i + 1] = image.data[i + 2] = value; image.data[i + 3] = 255;
+  }
+  g.putImageData(image, 0, 0);
+  const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; return t;
 }
 
 /**
@@ -78,13 +80,13 @@ function ledTexture(): THREE.CanvasTexture {
 
 export function getTrainMaterials(stock: RollingStock): TrainMaterials {
   const hit = cache.get(stock.id); if (hit) return hit;
-  const envMap = makeEnvMap();
-  const stainless = new THREE.MeshPhysicalMaterial({ color: 0xcfd3d6, metalness: 0.9, roughness: 0.35, envMap, envMapIntensity: 0.9, normalMap: corrugationNormalMap(), normalScale: new THREE.Vector2(0.22, 0.22) });
+  // No private envMap: steel, paint and glass all reflect the world's current environment.
+  const stainless = new THREE.MeshPhysicalMaterial({ color: 0xc3c7cb, metalness: 0.86, roughness: 0.48, roughnessMap: steelRoughness(), envMapIntensity: 1.05, normalMap: corrugationNormalMap(), normalScale: new THREE.Vector2(0.17, 0.17) });
   const dark = new THREE.MeshStandardMaterial({ color: 0x2b2e31, roughness: 0.8, metalness: 0.3 });
-  const green = new THREE.MeshPhysicalMaterial({ color: stock.livery.stripe, roughness: 0.4, metalness: 0.1, clearcoat: 0.5, clearcoatRoughness: 0.2, envMap, envMapIntensity: 0.6 });
+  const green = new THREE.MeshPhysicalMaterial({ color: stock.livery.stripe, roughness: 0.32, metalness: 0.08, clearcoat: 0.65, clearcoatRoughness: 0.22, envMapIntensity: 0.75 });
   const roofGrey = new THREE.MeshStandardMaterial({ color: 0x9fa4a8, roughness: 0.6, metalness: 0.4 });
-  const interior = new THREE.MeshStandardMaterial({ color: 0x5a5f66, roughness: 0.9, metalness: 0.0, emissive: 0x2c2f35, emissiveIntensity: 0.6, side: THREE.DoubleSide });
-  const gloss = new THREE.MeshPhysicalMaterial({ color: 0x0b0e12, roughness: 0.15, metalness: 0.3, envMap, envMapIntensity: 1.0 });
+  const interior = new THREE.MeshStandardMaterial({ color: 0x929995, roughness: 0.85, metalness: 0.0, emissive: 0x75847e, emissiveIntensity: 0.24, side: THREE.DoubleSide });
+  const gloss = new THREE.MeshPhysicalMaterial({ color: 0x101518, roughness: 0.2, metalness: 0.16, clearcoat: 0.8, envMapIntensity: 0.85 });
   const ledMap = ledTexture();
   const led = new THREE.MeshStandardMaterial({ color: 0x000000, emissive: 0xffffff, emissiveMap: ledMap, emissiveIntensity: 1.6, roughness: 0.4 });
   const rubber = new THREE.MeshStandardMaterial({ color: 0x0f1113, roughness: 0.9, metalness: 0.0 });
@@ -92,12 +94,12 @@ export function getTrainMaterials(stock: RollingStock): TrainMaterials {
   const darkMetal = new THREE.MeshStandardMaterial({ color: 0x4a4d50, metalness: 0.7, roughness: 0.45 });
   const seat = new THREE.MeshStandardMaterial({ color: 0x3d6b57, roughness: 0.95 });
   const lensOff = new THREE.MeshStandardMaterial({ color: 0x2a2c2e, roughness: 0.2, metalness: 0.4 });
-  const tintedGlass = new THREE.MeshPhysicalMaterial({ color: 0x1a2229, roughness: 0.05, metalness: 0.0, envMap, envMapIntensity: 1, transparent: true, opacity: 0.9 });
-  const clearGlass = new THREE.MeshPhysicalMaterial({ color: 0xdde6ee, roughness: 0.05, metalness: 0.0, envMap, envMapIntensity: 0.4, transparent: true, opacity: 0.12, side: THREE.DoubleSide, depthWrite: false });
+  const tintedGlass = new THREE.MeshPhysicalMaterial({ color: 0x50625f, roughness: 0.09, metalness: 0.0, clearcoat: 1, envMapIntensity: 0.8, transparent: true, opacity: 0.38, side: THREE.DoubleSide, depthWrite: false });
+  const clearGlass = new THREE.MeshPhysicalMaterial({ color: 0xdde6ee, roughness: 0.07, metalness: 0.0, envMapIntensity: 0.3, transparent: true, opacity: 0.07, side: THREE.DoubleSide, depthWrite: false });
   const slots: THREE.Material[] = [];
   slots[SLOT.stainless] = stainless; slots[SLOT.dark] = dark; slots[SLOT.green] = green; slots[SLOT.roofGrey] = roofGrey; slots[SLOT.interior] = interior;
   slots[SLOT.gloss] = gloss; slots[SLOT.led] = led; slots[SLOT.rubber] = rubber; slots[SLOT.screen] = screen; slots[SLOT.darkMetal] = darkMetal; slots[SLOT.seat] = seat; slots[SLOT.lensOff] = lensOff;
-  const m: TrainMaterials = { slots, stainless, dark, green, darkMetal, rubber, lensOff, tintedGlass, clearGlass, envMap };
+  const m: TrainMaterials = { slots, stainless, dark, green, darkMetal, rubber, lensOff, tintedGlass, clearGlass };
   cache.set(stock.id, m);
   return m;
 }

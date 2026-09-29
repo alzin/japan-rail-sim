@@ -3,13 +3,13 @@ import { SLOT } from './materials';
 import { CAVITY, DIM, cavityShape, windscreenShape, type PartBins } from './body';
 import { box, boxMinMax, mergeAll, quad, shapeAtX } from './geom';
 
-export interface CabInteriorParts { lever?: THREE.BufferGeometry; leverPivot: THREE.Vector3; anchor: THREE.Vector3 }
+export interface CabInteriorParts { lever?: THREE.BufferGeometry; leverPivot: THREE.Vector3; anchor: THREE.Vector3; instruments?: THREE.BufferGeometry[] }
 
 /**
  * E235 cab interior inside the hollow front-end bay (x 7.88..9.75). Japan drives on the left: the seat, the
  * one-handle master controller and the TIMS screens sit left of centre. Eye point: 2.15 m above rail,
- * 0.55 m left of centre, 1.0 m behind the windscreen (so the 2.48 m windscreen fills most of the view). Everything on the desk stays under the sightline
- * from the eye over the windscreen sill (1.955 m), so nothing blocks the forward view.
+ * 0.55 m left of centre, 1.0 m behind the windscreen (so the 2.48 m windscreen fills most of the view).
+ * Raised display housings keep the lower instrument rows clear of the sloped desk fascia.
  * `full` adds the movable lever, screens, seat, visor and switches; the trailing cab gets the bare shell + desk.
  */
 export function addCabInterior(b: PartBins, full: boolean): CabInteriorParts {
@@ -42,12 +42,14 @@ export function addCabInterior(b: PartBins, full: boolean): CabInteriorParts {
   const leverPivot = new THREE.Vector3(9.34, 1.905, -1.02), anchor = new THREE.Vector3(F - 1.0, 2.15, -0.55);
   if (!full) return { leverPivot, anchor };
   // TIMS: two 10-inch (0.215 x 0.135 m) monitors in front of the seat, tilted back 18 degrees
-  const S = b.slots[SLOT.screen];
-  D.push(box(0.08, 0.16, 0.56).rotateZ(-0.32).translate(9.38, 1.895, -0.55));
-  for (const z of [-0.67, -0.43]) S.push(box(0.012, 0.135, 0.215).rotateZ(-0.32).translate(9.335, 1.895, z));
+  const instruments: THREE.BufferGeometry[] = [];
+  // Raise the complete instrument assembly above the sloped desk: the lower rows
+  // carry ATC/notch/clock information and must remain in the driver's sightline.
+  D.push(box(0.08, 0.16, 0.56).rotateZ(-0.32).translate(9.38, 1.955, -0.55));
+  for (const z of [-0.67, -0.43]) instruments.push(quad(0.215, 0.135, 0, 0, 0, 'nx').rotateZ(-0.32).translate(9.328, 1.955, z));
   // ATC speed indicator bezel right of the screens
-  D.push(new THREE.TorusGeometry(0.08, 0.011, 8, 32).rotateY(Math.PI / 2).translate(9.335, 1.885, -0.12));
-  S.push(new THREE.CircleGeometry(0.075, 24).rotateY(-Math.PI / 2).translate(9.33, 1.885, -0.12));
+  D.push(new THREE.TorusGeometry(0.08, 0.011, 8, 32).rotateY(Math.PI / 2).translate(9.335, 1.945, -0.12));
+  instruments.push(new THREE.CircleGeometry(0.075, 32).rotateY(-Math.PI / 2).translate(9.33, 1.945, -0.12));
   // one-handle master controller housing at the left end of the desk (lever is a separate movable mesh)
   D.push(boxMinMax(9.22, 1.84, -1.16, 9.46, 1.905, -0.88));
   const lever = mergeAll([new THREE.CylinderGeometry(0.014, 0.018, 0.17, 10).translate(0, 0.085, 0), box(0.045, 0.028, 0.16, 0, 0.18, 0)])!;
@@ -56,5 +58,5 @@ export function addCabInterior(b: PartBins, full: boolean): CabInteriorParts {
   D.push(boxMinMax(F - 0.14, 2.92, -1.00, F - 0.13, 3.12, -0.10));
   D.push(boxMinMax(8.50, 1.62, -0.78, 8.92, 1.70, -0.32), boxMinMax(8.40, 1.70, -0.78, 8.50, 2.25, -0.32));
   M.push(box(0.10, 0.27, 0.10, 8.71, 1.485, -0.55));
-  return { lever, leverPivot, anchor };
+  return { lever, leverPivot, anchor, instruments };
 }

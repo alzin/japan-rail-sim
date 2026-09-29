@@ -3,10 +3,14 @@
 [![Deploy](https://github.com/alzin/japan-rail-sim/actions/workflows/deploy.yml/badge.svg)](https://github.com/alzin/japan-rail-sim/actions/workflows/deploy.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
-**▶ Play it now: <https://alzin.github.io/japan-rail-sim/>** (desktop browser with WebGL2, keyboard required)
+**▶ Published version: <https://alzin.github.io/japan-rail-sim/>** (WebGL2 browser)
 
 A browser-based Japanese railway **driving** simulator built from **real data**: the JR East Yamanote Line
 (outer loop, 外回り) with an E235-0 series 11-car train. Runs in any WebGL2 browser, no install.
+
+Choose **Drive** for manual operation or **Watch trains** for automatic departures, station stops and dwell cycles. Camera controls, a clean interface toggle, an operational route map, touch controls and quality settings are available during a journey. The train has working cab displays, articulated bogies, scene-based reflections and shadows; stations have synchronized platform doors and animated passenger activity. The Shinagawa–Osaki corridor includes additional facade and trackside detail. [World sources and fidelity notes](docs/world-realism.md) distinguish mapped geography from procedural architectural detail.
+
+The [implementation and browser validation report](docs/implementation-2026-09-29/README.md) covers the local realism update and its remaining limits. Local changes appear on the published site only after deployment.
 
 Existing products either visualise (Mini Tokyo 3D) or simulate on hand-built routes for Windows only
 (BVE Trainsim / openBVE). This project drives on the real map, on real terrain, between real buildings.
@@ -31,8 +35,8 @@ Existing products either visualise (Mini Tokyo 3D) or simulate on hand-built rou
 | D-ATC one-step brake pattern incl. train-ahead spacing, TASC platform stop, ±35 cm platform-door tolerance, doors interlock, passenger load by time of day (160 % peak) | JR East Yamanote operating practice |
 | Timetable | Generated kinematically per segment with JR-style 5 s rounding; Shinagawa→Yoyogi 17 min like the real service |
 
-Still approximated (marked in code): platform side defaults to "island between the loops" (right for the outer
-loop; per-station `doorSide` override available); AI trains run a fixed 4 min headway rather than the published
+Still approximated (marked in code): platform side defaults to "island between the loops" (right in each train's
+direction of travel; per-station `doorSide` override available); AI trains begin at even spacing with nominal 4 min service density rather than the published
 timetable; the E235 and station furniture are procedural geometry, not licensed CAD; audio is synthesised.
 
 ## Run
@@ -41,6 +45,7 @@ timetable; the E235 and station furniture are procedural geometry, not licensed 
 npm install
 npm run dev          # http://localhost:5173
 npm run build        # production build in dist/
+npm test             # simulation, station activity and train geometry regressions (Node 24)
 ```
 
 Deployment: every push to `master` builds and publishes to GitHub Pages via
@@ -71,8 +76,22 @@ Overpass note: the main server is often overloaded; the scripts rotate mirrors a
 | Enter | Open / close doors (traction is inhibited until doors are closed) |
 | T | TASC auto-stop on/off |
 | H | Horn |
-| 1–5 | Cab / chase / trackside / orbit / map camera |
-| P | Pause, F ×4 time, ? hide help |
+| 1–5 | Cab / follow / trackside / orbit / labeled route map |
+| O | Switch between manual driving and automatic observer service |
+| U | Hide / restore the entire interface |
+| P | Pause, F ×4 time, ? show/hide help |
+
+Orbit supports drag and wheel zoom; scrolling changes the controller only over the **HANDLE** display. On touch screens use the Brake, Neutral, Power, Doors and EB buttons. Settings includes field of view, sound level, rendering quality, TASC, and measured frame/renderer statistics. A hidden tab pauses the service. Emergency braking must be acknowledged with **N** after stopping; after a manual power-on TASC arrival, return the handle to **N** before applying power again. A missed or misaligned stop offers **Recover missed stop** once stationary and the platform is clear (−25 points).
+
+The automatic service uses the same 240 Hz simulation, traffic occupancy and braking authority as manual operation. To run the extended full-circuit regression in PowerShell:
+
+```powershell
+$env:SIM_FULL_LOOP = '1'
+npm test
+Remove-Item Env:\SIM_FULL_LOOP
+```
+
+The default test run covers all station starts, occupied track lengths and loop wrapping, TASC/manual brake arbitration, overruns and recovery, three automatic stops, platform activity, wheel contact and shared rendering-resource disposal. Diagnostics are opt-in under Settings; GPU timing is shown only when supported by the browser.
 
 Scoring per station: S (±35 cm) 100 · A (≤1 m) 80 · B (≤3 m) 50 · C (≤10 m) 20 · D 0, minus 1 point per 10 s late.
 Moving with doors open triggers EB and −50.
@@ -92,7 +111,11 @@ src/core/game.ts           session: doors, arrivals, scoring, AI traffic, train-
 src/render/world.ts        orchestrator: lighting, HDRI, shadows, composer, LOD
 src/render/world/*.ts      trackwork, terrain, catenary, stations, buildings, corridor, textures
 src/render/trainMesh.ts    articulated E235 (src/render/train/*: body profile, doors, bogies, cab interior)
-src/ui/hud.ts              TIMS-style cab display and speedometer
+src/render/train/instruments.ts live in-cab speed, braking and next-stop screens
+src/ui/hud.ts              compact driving status and service guidance
+src/ui/shell.ts            shared pointer/touch controls, camera and quality settings
+src/ui/routeMap.ts         labeled geographic operating map and simulated train positions
+src/ui/performance.ts      frame percentiles, draw counts and optional GPU timer queries
 src/ui/audio.ts            procedural VVVF / rolling / joints / brake / chime audio
 src/main.ts                loop (240 Hz physics), cameras, input, snapshot hook
 ```

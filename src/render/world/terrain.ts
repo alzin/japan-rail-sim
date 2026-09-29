@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { Track } from '../../core/track';
-import { chunkRanges, mergedMesh, newSample, ribbon, type Section } from './geom';
+import { canvasTexture, chunkRanges, mergedMesh, newSample, ribbon, rng, type Section } from './geom';
 import type { GroundProfile, LoopPair } from './ground';
 import type { TextureLibrary } from './textures';
 import type { Run } from './trackwork';
@@ -8,6 +8,26 @@ import type { Run } from './trackwork';
 const HALF = 120; // metres of terrain ribbon either side of the formation
 const SKIRT = 60; // extra width sloping down to the far plane
 const FADE = 30;  // outer band blended into the far-terrain colour so no seam shows
+const GROUND_TILE = 1.5; // metres; individual grains are millimetres rather than giant photographic swirls
+
+/** Seamless, bounded microtexture: no baked cracks, stones or other recognizable repeating objects. */
+function groundMaterial(vertexColors: boolean): THREE.MeshStandardMaterial {
+  const size = 512, random = rng(72419), values = new Uint8Array(size * size);
+  for (let i = 0; i < values.length; i++) values[i] = 162 + Math.floor(random() * 37);
+  const map = canvasTexture(size, size, (g, w, h) => {
+    const pixels = g.createImageData(w, h);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const i = y * w + x, p = i * 4;
+      const coarse = values[Math.floor(y / 3) * 3 * w + Math.floor(x / 3) * 3];
+      const value = values[i] * 0.68 + coarse * 0.32;
+      pixels.data[p] = value; pixels.data[p + 1] = value - 1; pixels.data[p + 2] = value - 4; pixels.data[p + 3] = 255;
+    }
+    g.putImageData(pixels, 0, 0);
+  }, true);
+  // The same tiny grain contrast supplies relief; low bump amplitude avoids sparkling and moire at distance.
+  const bump = map.clone(); bump.colorSpace = THREE.NoColorSpace;
+  return new THREE.MeshStandardMaterial({ color: 0xa3a299, map, bumpMap: bump, bumpScale: 0.012, roughness: 1, vertexColors });
+}
 
 /** Smooth value noise in [0, 1] from a hashed lattice. */
 function noise2(x: number, z: number): number {
@@ -21,8 +41,8 @@ function noise2(x: number, z: number): number {
  * Terrain: a ribbon following the reference loop (covering both loops), at inferred ground height, trenching down
  * to the trackbed between the retaining walls in cuttings, plus a far plane at the mean elevation for the horizon.
  */
-export function buildTerrain(outer: Track, pair: LoopPair, ground: GroundProfile, runs: Run[], tex: TextureLibrary, group: THREE.Group) {
-  const mat = tex.standard('asphalt', { color: 0x7e7c76, roughness: 1, vertexColors: true, normalScale: 0.4 });
+export function buildTerrain(outer: Track, pair: LoopPair, ground: GroundProfile, runs: Run[], _tex: TextureLibrary, group: THREE.Group) {
+  const mat = groundMaterial(true);
   const smp = newSample(); const DROP = 0.35;
   const cls = (s: number) => { for (const r of runs) if (s >= r.from && s < r.to) return r.cls; return 'ground'; };
   // 14-point section, right (negative) to left (positive): skirt, ±HALF, fade start, mid, verge, trench, verge, mid, fade start, ±HALF, skirt
@@ -37,18 +57,20 @@ export function buildTerrain(outer: Track, pair: LoopPair, ground: GroundProfile
       [Lc, bedY], [Lc, gy], [12, gy], [45, gy], [HALF - FADE, gy], [HALF, gy], [HALF + SKIRT, far],
     ]];
   };
-  // vertex colours: noise-mixed grass / bare soil inside ±90 m, plain far-terrain colour (1,1,1) from ±HALF outwards, so the
-  // 30 m band in between interpolates to the far mesh; the trackbed verge is a darker gravel grey.
-  const grassC = new THREE.Color(0.62, 0.86, 0.45), soilC = new THREE.Color(1.02, 0.98, 0.92), bedC = new THREE.Color(0.8, 0.8, 0.79), farC = new THREE.Color(1, 1, 1);
+  // Neutral urban substrate. Grass appears only in mapped parks and bounded trackside details, never indiscriminately
+  // beneath streets/buildings. World-space low-frequency tint breaks repetition without baked large-scale objects.
+  const mineralC = new THREE.Color(0.94, 0.96, 0.98), soilC = new THREE.Color(1.03, 1.0, 0.94), bedC = new THREE.Color(0.82, 0.80, 0.76), farC = new THREE.Color(1, 1, 1);
   const kind = ['far', 'far', 'mix', 'mix', 'mix', 'bed', 'bed', 'bed', 'bed', 'mix', 'mix', 'mix', 'far', 'far'];
   const tmp = new THREE.Color();
   for (const [a, b] of chunkRanges(0, outer.length, 1000)) {
-    const g = ribbon(outer, { from: a, to: b, step: 20, absoluteY: true, uScale: 8, vScale: 8, section });
+    const g = ribbon(outer, { from: a, to: b, step: a < 2500 ? 8 : 20, absoluteY: true, uScale: GROUND_TILE, vScale: GROUND_TILE, section });
     const pos = g.attributes.position as THREE.BufferAttribute; const n = pos.count; const col = new Float32Array(n * 3);
+    const uv = g.attributes.uv as THREE.BufferAttribute;
     for (let i = 0; i < n; i++) {
       const k = kind[i % 14];
       if (k === 'far') tmp.copy(farC); else if (k === 'bed') tmp.copy(bedC);
-      else { const t = noise2(pos.getX(i) * 0.02, pos.getZ(i) * 0.02) * 0.65 + noise2(pos.getX(i) * 0.09, pos.getZ(i) * 0.09) * 0.35; tmp.copy(soilC).lerp(grassC, Math.min(1, Math.max(0, (t - 0.3) * 2.6))); }
+      else { const t = noise2(pos.getX(i) * 0.018, pos.getZ(i) * 0.018) * 0.7 + noise2(pos.getX(i) * 0.09, pos.getZ(i) * 0.09) * 0.3; tmp.copy(soilC).lerp(mineralC, t); }
+      uv.setXY(i, pos.getX(i) / GROUND_TILE, pos.getZ(i) / GROUND_TILE);
       col[i * 3] = tmp.r; col[i * 3 + 1] = tmp.g; col[i * 3 + 2] = tmp.b;
     }
     g.setAttribute('color', new THREE.BufferAttribute(col, 3));
@@ -58,8 +80,9 @@ export function buildTerrain(outer: Track, pair: LoopPair, ground: GroundProfile
   const SIZE = 30000, SEG = 200; const b = ground.bbox; const cx = (b.minX + b.maxX) / 2, cz = (b.minZ + b.maxZ) / 2;
   const farGeom = new THREE.PlaneGeometry(SIZE, SIZE, SEG, SEG); farGeom.rotateX(-Math.PI / 2);
   const fp = farGeom.attributes.position as THREE.BufferAttribute; const fuv = farGeom.attributes.uv as THREE.BufferAttribute;
-  for (let i = 0; i < fp.count; i++) { const x = fp.getX(i) + cx, z = fp.getZ(i) + cz; fp.setXYZ(i, x, ground.coarseAt(x, z) - DROP - 0.05, z); fuv.setXY(i, x / 8, z / 8); }
+  for (let i = 0; i < fp.count; i++) { const x = fp.getX(i) + cx, z = fp.getZ(i) + cz; fp.setXYZ(i, x, ground.coarseAt(x, z) - DROP - 0.05, z); fuv.setXY(i, x / GROUND_TILE, z / GROUND_TILE); }
   farGeom.computeVertexNormals(); farGeom.computeBoundingSphere();
-  const plane = new THREE.Mesh(farGeom, tex.standard('asphalt', { color: 0x7e7c76, roughness: 1, normalScale: 0.3 }));
+  const farMat = mat.clone(); farMat.vertexColors = false;
+  const plane = new THREE.Mesh(farGeom, farMat);
   plane.receiveShadow = true; group.add(plane);
 }

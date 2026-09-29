@@ -5,8 +5,6 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Japan Rail Sim — 山手線 E235 運転シミュレータ</title>
   <meta name="description" content="Real-data Japanese railway driving simulator: JR Yamanote Line built from OpenStreetMap geometry, E235 series physics, D-ATC, TASC." />
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;700&family=Roboto+Mono:wght@700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="/src/style.css" />
 </head>
 <body>
@@ -14,14 +12,20 @@
   <div id="hud"></div>
   <div id="start">
     <div class="card">
-      <h1>山手線 外回り<br><span>Yamanote Line · E235 series driving simulator</span></h1>
-      <p>Track geometry, station positions, line speed and signalling type come from OpenStreetMap; traction, braking and resistance follow published E235 / JR practice.</p>
+      <div class="start-eyebrow"><span class="line-roundel">JY</span><span>TOKYO · OUTER LOOP<br>東京 · 山手線 外回り</span></div>
+      <h1>山手線<br><span>A railway in motion.</span></h1>
+      <p>Take the controls of an E235, or watch an automatic service wind through Tokyo. Real mapped routes. Simulated railway operation.</p>
+      <label>Experience <select id="start-mode"><option value="driver">Drive the train</option><option value="observer">Watch trains · automatic service</option></select></label>
       <label>出発駅 Start station <select id="start-station"></select></label>
       <label>出発時刻 Departure <select id="start-time"><option value="25200">07:00 (朝ラッシュ)</option><option value="43200">12:00</option><option value="61200">17:00 (夕方)</option><option value="72000">20:00 (夜)</option></select></label>
-      <button id="start-btn">運転開始 · Start driving</button>
+      <label>Rendering <select id="start-quality"><option value="balanced">Balanced</option><option value="high">High detail</option><option value="low">Performance</option></select></label>
+      <div class="start-guide"><b>Your first departure</b><span>Close doors with <kbd>Enter</kbd>. Wait for the interlock, then press <kbd>W / ↑</kbd> to apply power. Brake with <kbd>S / ↓</kbd>. Touch controls are also available.</span></div>
+      <button id="start-btn">乗車する · Begin journey</button>
       <small id="loading">Loading route data…</small>
     </div>
+    <div class="start-caption">34.5 KM / 30 STATIONS / E235<br><small>Map © OpenStreetMap contributors · Elevation © GSI Japan</small></div>
   </div>
+  <div id="recovery-overlay" hidden role="alert"><div><h2>Rendering interrupted</h2><p>Your service is paused. Reload the scene to restore the renderer and start a new journey.</p><button type="button" id="reload-renderer">Reload scene</button></div></div>
   <script type="module" src="/src/main.ts"></script>
 </body>
 </html>

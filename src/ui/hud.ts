@@ -1,90 +1,47 @@
 import type { Game } from '../core/game';
 import { fmtClock } from '../core/schedule';
+import { serviceTarget } from './serviceTarget';
 
-/** Cab HUD: E235 TIMS-style glass cockpit rendered in canvas + DOM overlay. */
+/** Compact readable driving instruments; deeper service data stays on demand. */
 export class Hud {
-  private speedo: HTMLCanvasElement; private ctx: CanvasRenderingContext2D;
   private el: Record<string, HTMLElement> = {};
+  private lastResultTime = 0;
   constructor(private game: Game, root: HTMLElement) {
     root.innerHTML = `
-      <div id="cab-frame"></div>
+      <div id="journey"><span class="line-roundel">JY</span><div><small>山手線 外回り · YAMANOTE</small><strong id="next"></strong><span id="journey-state"></span></div></div>
       <div id="dash">
-        <canvas id="speedo" width="420" height="420"></canvas>
-        <div id="tims">
-          <div class="row"><span class="lbl">次駅 NEXT</span><span id="next" class="big"></span></div>
-          <div class="row"><span class="lbl">残距離 DIST</span><span id="dist" class="val"></span></div>
-          <div class="row"><span class="lbl">着 ARR</span><span id="arr" class="val"></span><span class="lbl">遅延 DELAY</span><span id="delay" class="val"></span></div>
-          <div class="row"><span class="lbl">時刻 TIME</span><span id="clock" class="val"></span></div>
-          <div class="row"><span class="lbl">勾配 GRADE</span><span id="grade" class="val"></span><span class="lbl">曲線 R</span><span id="radius" class="val"></span></div>
-          <div class="row"><span class="lbl">構造</span><span id="struct" class="val"></span><span class="lbl">SCORE</span><span id="score" class="val"></span></div>
-          <div class="row"><span id="atc" class="badge">ATC 90</span><span id="tasc" class="badge off">TASC</span><span id="eb" class="badge off">EB</span><span id="doors" class="badge">DOORS</span></div>
-        </div>
-        <div id="notch"><div id="notch-label">N</div><div id="notch-bar"></div><div id="bc">BC 0 kPa</div></div>
+        <div id="speedo"><strong id="speed">0</strong><span>km/h</span><small id="atc">ATC 90</small></div>
+        <div id="notch" title="Scroll here to adjust the master controller"><small>HANDLE</small><strong id="notch-label">N</strong><span id="applied"></span><small id="bc"></small></div>
+        <div id="driving-status"><div class="status-row"><span id="doors" class="badge"></span><span id="tasc" class="badge"></span><span id="eb" class="badge" hidden>EMERGENCY</span></div><strong id="guidance"></strong><span id="dist"></span><button type="button" id="inline-recover" hidden>Recover missed stop</button></div>
       </div>
-      <div id="msg"></div>
-      <div id="result"></div>
-      <div id="help">
-        <b>山手線 外回り · E235系 · ワンハンドルマスコン</b><br>
-        <kbd>↑</kbd>/<kbd>W</kbd> notch up (toward P5) · <kbd>↓</kbd>/<kbd>S</kbd> notch down (toward B8) · <kbd>Space</kbd> EB · <kbd>N</kbd> neutral<br>
-        <kbd>Enter</kbd> open/close doors · <kbd>T</kbd> TASC auto-stop · <kbd>H</kbd> horn · <kbd>1</kbd>–<kbd>5</kbd> cameras · <kbd>P</kbd> pause · <kbd>F</kbd> ×4 time · <kbd>?</kbd> hide help
-      </div>`;
-    this.speedo = root.querySelector('#speedo')!; this.ctx = this.speedo.getContext('2d')!;
-    for (const id of ['next', 'dist', 'arr', 'delay', 'clock', 'grade', 'radius', 'struct', 'score', 'atc', 'tasc', 'eb', 'doors', 'notch-label', 'notch-bar', 'bc', 'msg', 'result', 'help']) this.el[id] = root.querySelector('#' + id)!;
-    game.onArrive = r => this.showResult(r);
+      <details id="service-details"><summary>Service details</summary><div class="service-grid"><span>Time</span><b id="clock"></b><span>Next arrival</span><b id="arr"></b><span>Schedule</span><b id="delay"></b><span>Grade</span><b id="grade"></b><span>Curve radius</span><b id="radius"></b><span>Score</span><b id="score"></b></div></details>
+      <div id="msg" role="status"></div><div id="result" role="status"></div>
+      <div id="help" class="hidden"><b>One-handle controller</b><p><kbd>W / ↑</kbd> power / release brake<br><kbd>S / ↓</kbd> brake / reduce power<br><kbd>N</kbd> neutral / release stopped EB<br><kbd>Space</kbd> emergency brake<br><kbd>Enter</kbd> doors · <kbd>T</kbd> TASC<br><kbd>1–5</kbd> cameras · <kbd>O</kbd> watch / drive<br><kbd>U</kbd> show / hide interface<br><kbd>P</kbd> pause · <kbd>F</kbd> ×4 time<br><kbd>H</kbd> horn · <kbd>?</kbd> close help</p><small>Orbit: drag to look, scroll to zoom.<br>Wheel notching only over HANDLE.</small></div>`;
+    root.querySelectorAll<HTMLElement>('[id]').forEach(e => this.el[e.id] = e);
+    game.onArrive = r => {
+      const error = Math.abs(r.errorM) <= .35 ? 'Within ±35 cm' : `${r.errorM > 0 ? '+' : ''}${r.errorM.toFixed(2)} m`;
+      this.el.result.textContent = `${r.grade} · ${r.station} · ${error} · ${r.points >= 0 ? '+' : ''}${r.points} points`;
+      this.el.result.classList.add('show'); this.lastResultTime = game.clock;
+    };
   }
-
   toggleHelp() { this.el.help.classList.toggle('hidden'); }
-
-  private showResult(r: { station: string; errorM: number; delaySec: number; points: number; grade: string }) {
-    const e = this.el.result;
-    const err = r.errorM; const errTxt = `${err > 0 ? '+' : ''}${(err * 100).toFixed(0)} cm ${err > 0 ? '過走 OVER' : '手前 SHORT'}`;
-    e.innerHTML = `<div class="grade g${r.grade}">${r.grade}</div><div><b>${r.station}</b> 停止位置 ${Math.abs(err) <= 0.35 ? '<span class="ok">ピタリ ±35cm 以内</span>' : errTxt}<br>遅延 ${r.delaySec >= 0 ? '+' : ''}${Math.round(r.delaySec)} s · +${r.points} pts</div>`;
-    e.classList.add('show'); setTimeout(() => e.classList.remove('show'), 5000);
-  }
-
   update() {
-    const g = this.game; const t = g.train; const v = t.v * 3.6;
-    this.drawSpeedo(v, g.atc.state.pattern, g.atc.state.limit);
-    const ns = g.nextStation; const d = g.distToNextStop();
-    this.el.next.textContent = `${ns.name} ${ns.nameEn} (${ns.code})`;
-    this.el.dist.textContent = d > 1000 ? `${(d / 1000).toFixed(2)} km` : `${d.toFixed(0)} m`;
-    if (d < 300) this.el.dist.textContent = `${d.toFixed(1)} m`;
-    this.el.arr.textContent = fmtClock(g.nextEntry.arrive);
-    const delay = g.delaySec(); this.el.delay.textContent = `${delay >= 0 ? '+' : '−'}${fmtClock(Math.abs(delay)).slice(3)}`; this.el.delay.className = 'val ' + (delay > 60 ? 'warn' : '');
-    this.el.clock.textContent = fmtClock(g.clock);
-    const gr = g.outer.gradeAt(t.s) * 1000; this.el.grade.textContent = `${gr >= 0 ? '+' : ''}${gr.toFixed(1)} ‰`;
-    const R = g.outer.radiusAt(t.s); this.el.radius.textContent = isFinite(R) ? `${R.toFixed(0)} m` : '直線';
-    this.el.struct.textContent = { ground: '地平', bridge: '高架', embankment: '築堤', tunnel: 'トンネル' }[g.outer.sample(t.s).structure];
-    this.el.score.textContent = `${g.score}`;
-    const a = g.atc.state; this.el.atc.textContent = `ATC ${a.limit}${a.target ? ` ▼${a.target.speed} @${a.target.dist.toFixed(0)}m` : ''}${a.trainAheadDist !== null && a.trainAheadDist < 1500 ? ` · 先行 ${a.trainAheadDist.toFixed(0)}m` : ''}`;
-    this.el.atc.className = 'badge ' + (a.braking ? 'alarm' : '');
-    this.el.tasc.className = 'badge ' + (g.atc.tascEnabled ? 'on' : 'off');
-    this.el.eb.className = 'badge ' + (t.ebLatched ? 'alarm' : 'off');
-    this.el.doors.textContent = g.doors === 'closed' ? 'DOORS 閉' : `DOORS ${g.doorSide === 'left' ? '左' : '右'} ${g.doors === 'open' ? '開' : g.doors === 'opening' ? '開扉中' : '閉扉中'}`;
-    this.el.doors.className = 'badge ' + (g.doors === 'closed' ? 'on' : 'alarm');
-    this.el['notch-label'].textContent = t.notchLabel(); this.el['notch-label'].className = t.notch > 0 ? 'p' : t.notch < 0 ? 'b' : '';
-    const frac = t.notch === -9 ? -1.1 : t.notch < 0 ? t.notch / 8 : t.notch / 5;
-    this.el['notch-bar'].style.background = `linear-gradient(to top, ${frac < 0 ? '#ff7043' : '#66bb6a'} ${Math.abs(frac) * 50}%, #222 ${Math.abs(frac) * 50}%)`;
-    this.el.bc.textContent = `BC ${t.brakePressureKPa.toFixed(0)} kPa${t.wheelSlip ? ' 滑走!' : ''}`;
-    this.el.msg.textContent = g.message; this.el.msg.style.opacity = g.message ? '1' : '0';
-  }
-
-  private drawSpeedo(v: number, pattern: number, limit: number) {
-    const c = this.ctx; const W = 420, cx = 210, cy = 210, r = 180; c.clearRect(0, 0, W, W);
-    c.fillStyle = '#0b0e12'; c.beginPath(); c.arc(cx, cy, 205, 0, 7); c.fill();
-    const a0 = Math.PI * 0.75, a1 = Math.PI * 2.25, maxV = 140;
-    const ang = (kmh: number) => a0 + (a1 - a0) * Math.min(kmh, maxV) / maxV;
-    // ATC pattern arc (green permitted, red beyond)
-    c.lineWidth = 14; c.strokeStyle = '#1e7d3a'; c.beginPath(); c.arc(cx, cy, r + 10, a0, ang(pattern)); c.stroke();
-    c.strokeStyle = '#7a1c1c'; c.beginPath(); c.arc(cx, cy, r + 10, ang(pattern), a1); c.stroke();
-    c.strokeStyle = '#ffd400'; c.lineWidth = 4; c.beginPath(); c.arc(cx, cy, r + 20, ang(limit) - 0.02, ang(limit) + 0.02); c.stroke();
-    // ticks
-    for (let k = 0; k <= maxV; k += 5) { const a = ang(k); const big = k % 20 === 0; c.strokeStyle = big ? '#eee' : '#777'; c.lineWidth = big ? 3 : 1.5; c.beginPath(); c.moveTo(cx + Math.cos(a) * (r - (big ? 22 : 12)), cy + Math.sin(a) * (r - (big ? 22 : 12))); c.lineTo(cx + Math.cos(a) * r, cy + Math.sin(a) * r); c.stroke(); if (big) { c.fillStyle = '#eee'; c.font = 'bold 20px sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(String(k), cx + Math.cos(a) * (r - 44), cy + Math.sin(a) * (r - 44)); } }
-    // needle
-    const a = ang(v); c.strokeStyle = '#ff3b30'; c.lineWidth = 5; c.beginPath(); c.moveTo(cx - Math.cos(a) * 20, cy - Math.sin(a) * 20); c.lineTo(cx + Math.cos(a) * (r - 8), cy + Math.sin(a) * (r - 8)); c.stroke();
-    c.fillStyle = '#ddd'; c.beginPath(); c.arc(cx, cy, 10, 0, 7); c.fill();
-    // digital
-    c.fillStyle = '#fff'; c.font = 'bold 64px "Roboto Mono", monospace'; c.textAlign = 'center'; c.fillText(v.toFixed(0), cx, cy + 90); c.font = '18px sans-serif'; c.fillStyle = '#aaa'; c.fillText('km/h', cx, cy + 125);
-    c.fillStyle = '#7fe08a'; c.font = 'bold 22px sans-serif'; c.fillText(`ATC ${pattern}`, cx, cy + 155);
+    const g = this.game, t = g.train, speed = Math.max(0, t.v * 3.6);
+    const { station, distanceM: d } = serviceTarget(g);
+    this.el.speed.textContent = speed.toFixed(0); this.el.next.textContent = `${station.name} ${station.nameEn}`;
+    this.el['journey-state'].textContent = `${g.autoDrive ? 'Automatic service' : 'Driver service'} · ${fmtClock(g.clock)}${t.ebLatched ? ' · EMERGENCY' : ''}${g.paused ? ' · PAUSED' : g.timeScale !== 1 ? ' · ×' + g.timeScale : ''}`;
+    const distance = Math.abs(d) >= 1000 ? `${(Math.abs(d) / 1000).toFixed(2)} km` : `${Math.abs(d).toFixed(Math.abs(d) < 100 ? 1 : 0)} m`;
+    this.el.dist.textContent = `${distance} ${d < 0 ? 'past stop mark' : 'to stop mark'} · arrival ${fmtClock(g.nextEntry.arrive)}`;
+    this.el.clock.textContent = fmtClock(g.clock); this.el.arr.textContent = fmtClock(g.nextEntry.arrive);
+    const delay = g.delaySec(); this.el.delay.textContent = delay > 0 ? `${Math.round(delay)} s late` : `${Math.round(-delay)} s until arrival`;
+    this.el.grade.textContent = `${(g.outer.gradeAt(t.s) * 1000).toFixed(1)} ‰`;
+    const radius = g.outer.radiusAt(t.s); this.el.radius.textContent = isFinite(radius) ? `${Math.round(radius)} m` : 'Straight'; this.el.score.textContent = String(g.score);
+    this.el.atc.textContent = `ATC ${g.atc.state.pattern}`; this.el.atc.classList.toggle('warn', g.atc.state.braking);
+    this.el.tasc.textContent = g.atc.tascEngaged ? 'TASC braking' : g.atc.tascEnabled ? 'TASC ready' : 'Manual stop'; this.el.eb.hidden = !t.ebLatched;
+    this.el.doors.textContent = g.doors === 'closed' ? 'Doors locked' : g.doors === 'open' ? 'Doors open' : g.doors === 'closing' ? 'Closing doors' : 'Opening doors'; this.el.doors.classList.toggle('warn', g.doors !== 'closed');
+    this.el['notch-label'].textContent = t.notchLabel(); this.el['notch-label'].className = t.notch > 0 ? 'power' : t.notch < 0 ? 'brake' : '';
+    const applied = Math.round(t.appliedNotch); this.el.applied.textContent = applied !== t.notch ? `Applied ${applied === -9 ? 'EB' : applied < 0 ? 'B' + -applied : applied > 0 ? 'P' + applied : 'N'}` : ''; this.el.bc.textContent = `${Math.round(t.brakePressureKPa)} kPa`;
+    this.el.guidance.textContent = g.paused ? 'Paused · P to resume' : g.missedStop ? (speed > .2 ? 'Missed stop · brake to a standstill' : 'Recover the missed platform stop') : t.ebLatched ? 'Emergency stop · select N when stopped' : g.atStation ? (g.doors === 'open' ? 'Enter to close doors when ready' : g.doors !== 'closed' ? 'Wait for the door interlock' : t.notch > 0 && t.appliedNotch < 0 ? 'Return handle to N, then apply power' : 'Doors locked · W / ↑ to depart') : g.atc.state.braking ? 'ATC enforcing a safe speed' : g.atc.tascEngaged ? 'TASC controlling the station approach' : d < 600 ? 'Station approach · prepare to brake' : 'Follow the permitted speed';
+    this.el.msg.textContent = g.message; this.el.msg.classList.toggle('show', !!g.message); if (g.clock - this.lastResultTime > 7) this.el.result.classList.remove('show');
   }
 }
