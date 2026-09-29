@@ -15,9 +15,10 @@ const pieces = Math.ceil(total/PIECE);
 for (let k=0;k<pieces;k++){
   if (prog.done.includes(k)) continue;
   const s0=k*PIECE, s1=(k+1)*PIECE;
-  const pts=t.filter((_,i)=>cum[i]>=s0-60&&cum[i]<=s1+60).map(p=>p[1].toFixed(5)+','+p[0].toFixed(5)).join(',');
-  if(!pts){ prog.done.push(k); continue; }
-  const q=`[out:json][timeout:90];way["building"](around:150,${pts});out tags geom;`;
+  const seg=t.filter((_,i)=>cum[i]>=s0-60&&cum[i]<=s1+60); if(!seg.length){ prog.done.push(k); continue; }
+  const dLat=150/111320, dLon=150/(111320*Math.cos(seg[0][1]*Math.PI/180));
+  const south=Math.min(...seg.map(p=>p[1]))-dLat, north=Math.max(...seg.map(p=>p[1]))+dLat, west=Math.min(...seg.map(p=>p[0]))-dLon, east=Math.max(...seg.map(p=>p[0]))+dLon;
+  const q=`[out:json][timeout:60];way["building"](${south.toFixed(6)},${west.toFixed(6)},${north.toFixed(6)},${east.toFixed(6)});out tags geom;`;
   let ok=false;
   for (let attempt=0;attempt<4&&!ok;attempt++){
     try{

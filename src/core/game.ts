@@ -55,7 +55,8 @@ export class Game {
       const track = loop === 'outer' ? this.outer : this.inner;
       const count = Math.floor(62 * 60 / headway);
       for (let k = 0; k < count; k++) {
-        let s = this.train.s + speed * headway * (k + 1) + 400;
+        // preceding trains one headway apart (≈2.2 km); the first one is a full headway ahead so a punctual driver never catches it
+        let s = this.train.s + speed * headway * (k + 1);
         if (loop === 'inner') s = this.inner.length - this.outer.wrap(this.train.s) * (this.inner.length / this.outer.length) + speed * headway * k + 800;
         s = track.wrap(s);
         const nextStop = track.nextStationIndex(s);
@@ -71,11 +72,11 @@ export class Game {
       const target = track.wrap(track.stations[t.nextStop].s + t.lengthM / 2);
       const d = track.distanceForward(t.s, target);
       const vlim = Math.min(track.speedLimit(t.s), track.speedLimit(t.s + 200)) / 3.6;
-      const vStop = Math.sqrt(2 * 0.75 * Math.max(0, d - 1));
+      const vStop = Math.max(0.4, Math.sqrt(2 * 0.75 * Math.max(0, d - 0.5)));
       const vTarget = Math.min(vlim, vStop);
-      const acc = t.v < vTarget ? 0.7 : -0.9;
+      const acc = t.v < vTarget ? 0.8 : -0.9;
       t.v = Math.max(0, Math.min(vTarget + 0.01, t.v + acc * dt));
-      if (d < 0.6 && t.v < 0.6) { t.v = 0; t.s = target; t.dwellLeft = 35; continue; }
+      if (d < 1.5 && t.v <= 0.45) { t.v = 0; t.s = target; t.dwellLeft = 40; continue; }
       t.s = track.wrap(t.s + t.v * dt);
     }
   }
