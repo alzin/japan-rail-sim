@@ -21,7 +21,7 @@ export class TextureLibrary {
     let s = this.sets.get(slot);
     if (!s) {
       const mk = (suffix: string, srgb: boolean) => {
-        const t = this.loader.load(`/textures/${slot}_${suffix}.jpg`, undefined, undefined, () => { /* keep flat colour */ });
+        const t = this.loader.load(`${import.meta.env.BASE_URL}textures/${slot}_${suffix}.jpg`, undefined, undefined, () => { /* keep flat colour */ });
         t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = this.maxAnisotropy;
         if (srgb) t.colorSpace = THREE.SRGBColorSpace;
         return t;

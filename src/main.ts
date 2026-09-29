@@ -12,10 +12,12 @@ import { TrainAudio } from './ui/audio';
 type CamMode = 'cab' | 'chase' | 'trackside' | 'orbit' | 'map';
 
 async function loadJson<T>(url: string): Promise<T> { const r = await fetch(url); if (!r.ok) throw new Error(`${url}: ${r.status}`); return r.json(); }
+/** Resolve a file in public/ against the deploy base (`/` in dev, `/japan-rail-sim/` on GitHub Pages). */
+const asset = (p: string) => import.meta.env.BASE_URL + p;
 
 async function boot() {
   const loading = document.getElementById('loading')!; const btn = document.getElementById('start-btn') as HTMLButtonElement; btn.disabled = true;
-  const [outerData, innerData] = await Promise.all([loadJson<RouteData>('/data/yamanote_outer.json'), loadJson<RouteData>('/data/yamanote_inner.json')]);
+  const [outerData, innerData] = await Promise.all([loadJson<RouteData>(asset('data/yamanote_outer.json')), loadJson<RouteData>(asset('data/yamanote_inner.json'))]);
   const proj = new LocalProjection(outerData.origin);
   const outer = new Track(outerData, proj); const inner = new Track(innerData, proj);
   loading.textContent = `Route loaded: ${(outer.length / 1000).toFixed(2)} km, ${outer.stations.length} stations · ${outerData.line.source}`;
@@ -41,8 +43,8 @@ function start(outer: Track, inner: Track, proj: LocalProjection, startIndex: nu
   const aiMeshes = game.ai.map(t => { const m = new TrainMesh(E235, t.loop === 'outer' ? outer : inner, false, 'low'); world.scene.add(m.group); return m; });
   const aiOdo = game.ai.map(() => 0);
   const composer = world.createComposer(renderer, camera);
-  loadJson<BuildingFootprint[]>('/data/buildings.json').then(b => { const n = world.addBuildings(b); console.log(`buildings: ${n}`); }).catch(() => console.warn('buildings.json not available yet — run npm run data:buildings'));
-  loadJson<CorridorData>('/data/corridor.json').then(d => { world.addCorridor(d); console.log(`corridor: ${d.rails?.length ?? 0} rails, ${d.roads?.length ?? 0} roads`); }).catch(() => console.warn('corridor.json not available yet — run npm run data:corridor'));
+  loadJson<BuildingFootprint[]>(asset('data/buildings.json')).then(b => { const n = world.addBuildings(b); console.log(`buildings: ${n}`); }).catch(() => console.warn('buildings.json not available yet — run npm run data:buildings'));
+  loadJson<CorridorData>(asset('data/corridor.json')).then(d => { world.addCorridor(d); console.log(`corridor: ${d.rails?.length ?? 0} rails, ${d.roads?.length ?? 0} roads`); }).catch(() => console.warn('corridor.json not available yet — run npm run data:corridor'));
 
   const credit = document.createElement('div'); credit.id = 'credit'; credit.textContent = 'Map data © OpenStreetMap contributors (ODbL) · Vehicle data: JR East E235 public specifications'; document.body.appendChild(credit);
 

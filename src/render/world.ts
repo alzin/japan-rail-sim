@@ -62,7 +62,7 @@ export class World {
     u.sunPosition.value.copy(this.sunDir); this.scene.add(this.sky);
     // the sky box is finite (±5 km): keep the viewer at its centre whatever camera renders it
     this.sky.onBeforeRender = (_r, _s, camera) => { this.sky.position.setFromMatrixPosition(camera.matrixWorld); this.sky.updateMatrixWorld(); };
-    new HDRLoader().load('/textures/sky.hdr', t => { this.hdr = t; this.applyEnvironment(); }, undefined, () => console.warn('sky.hdr not found — run node scripts/fetch-textures.mjs'));
+    new HDRLoader().load(import.meta.env.BASE_URL + 'textures/sky.hdr', t => { this.hdr = t; this.applyEnvironment(); }, undefined, () => console.warn('sky.hdr not found — run node scripts/fetch-textures.mjs'));
 
     this.scene.add(this.trackGroup, this.sceneryGroup, this.platformsGroup, this.buildingsGroup, this.corridorGroup);
 

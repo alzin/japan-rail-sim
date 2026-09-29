@@ -2,6 +2,9 @@
   "name": "japan-rail-sim",
   "version": "0.1.0",
   "private": true,
+  "license": "MIT",
+  "repository": { "type": "git", "url": "https://github.com/alzin/japan-rail-sim.git" },
+  "homepage": "https://alzin.github.io/japan-rail-sim/",
   "type": "module",
   "description": "Real-data Japanese railway driving simulator for the browser (Yamanote Line, JR East E235 series)",
   "scripts": {

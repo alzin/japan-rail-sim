@@ -1,5 +1,10 @@
 # Japan Rail Sim — 山手線 E235 運転シミュレータ
 
+[![Deploy](https://github.com/alzin/japan-rail-sim/actions/workflows/deploy.yml/badge.svg)](https://github.com/alzin/japan-rail-sim/actions/workflows/deploy.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
+
+**▶ Play it now: <https://alzin.github.io/japan-rail-sim/>** (desktop browser with WebGL2, keyboard required)
+
 A browser-based Japanese railway **driving** simulator built from **real data**: the JR East Yamanote Line
 (outer loop, 外回り) with an E235-0 series 11-car train. Runs in any WebGL2 browser, no install.
 
@@ -37,6 +42,10 @@ npm install
 npm run dev          # http://localhost:5173
 npm run build        # production build in dist/
 ```
+
+Deployment: every push to `master` builds and publishes to GitHub Pages via
+[`.github/workflows/deploy.yml`](.github/workflows/deploy.yml). The workflow sets `BASE_PATH=/<repo>/`
+so assets resolve under the project subpath; locally the base is `/`.
 
 Data pipeline (all from public sources, resumable, no npm dependencies):
 
@@ -99,4 +108,14 @@ renders one frame and returns a JPEG data URL; POST it to `/__snap?name=x` to sa
 4. Weather, night operation with real signal/lighting inventories, rain adhesion.
 5. Multiplayer dispatch (Cloudflare Durable Objects), scenario editor, driver-training scoring reports.
 
-Map data © OpenStreetMap contributors, ODbL. Elevation © 国土地理院. Textures CC0 Poly Haven. Not affiliated with JR East.
+## Contributing
+
+Issues and pull requests are welcome. Run `npm run build` (type-check + bundle) before opening a PR.
+
+## License
+
+The source code is released under the [MIT License](LICENSE).
+
+Bundled data keeps its own licence: map data © OpenStreetMap contributors, [ODbL](https://opendatacommons.org/licenses/odbl/);
+elevation © 国土地理院 (GSI Japan); textures and HDRI CC0 from Poly Haven ([credits](public/textures/CREDITS.md)).
+Not affiliated with or endorsed by JR East.
