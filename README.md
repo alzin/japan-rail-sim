@@ -135,6 +135,12 @@ renders one frame and returns a JPEG data URL; POST it to `/__snap?name=x` to sa
 
 Issues and pull requests are welcome. Run `npm run build` (type-check + bundle) before opening a PR.
 
+## Support the project
+
+If you enjoy driving the Yamanote Line, you can support development on
+[Ko-fi](https://ko-fi.com/alzin). Support is optional and buys no priority on
+issues or pull requests.
+
 ## License
 
 The source code is released under the [MIT License](LICENSE).
