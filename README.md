@@ -138,7 +138,8 @@ Issues and pull requests are welcome. Run `npm run build` (type-check + bundle) 
 ## Support the project
 
 If you enjoy driving the Yamanote Line, you can support development on
-[Ko-fi](https://ko-fi.com/alzin). Support is optional and buys no priority on
+[Ko-fi](https://ko-fi.com/alzin),
+[PayPal](https://paypal.me/ghaithalzin) or [card via Stripe](https://buy.stripe.com/9B6bJ2e9Deue0PT7nN7N600). Support is optional and buys no priority on
 issues or pull requests.
 
 ## License
